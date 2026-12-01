@@ -10,7 +10,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from porchlight import agents, cli, config, linking, names
-from porchlight.atoms import worktrees
+from porchlight.atoms import tools, worktrees
 from porchlight.features import ready_sessions
 from porchlight.ui.widgets import BACKSPACE, CTRL_C, DOWN, ENTER, ESC, SPACE, UP, Choice, Confirm, TextField
 from tests import standins
@@ -658,6 +658,26 @@ class Init(Linking):
         self.assertEqual((project.name, project.path), ("shop", str(shop)))
         self.assertEqual(self.printed[-1], NEXT_SERVER)
 
+    def test_a_repository_with_a_commit_asks_git_whether_it_has_one_then_its_top_folder_and_nothing_else(self):
+        shop = self.repository("shop")
+
+        code = self.run_cli(
+            "init", str(shop), "--permission-mode", "plan", "--feature", "ready-session", "--feature", "server", "--yes"
+        )
+
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            self.mac.git_runner.calls,
+            [
+                ["/tools/git", "-C", str(shop), "show-ref", "--head", "--quiet"],
+                ["/tools/git", "-C", str(shop), "rev-parse", "--show-toplevel"],
+            ],
+        )
+        (project,) = self.saved().projects
+        self.assertEqual((project.path, project.features), (str(shop), ("server", "ready-session")))
+        self.assertEqual(self.mac.launchctl.did(), [("load", SERVICE), ("load", SHOP)])
+        self.assertEqual(self.printed[-1], NEXT_READY)
+
     def test_the_suggested_name_is_the_folders_made_valid_and_unique(self):
         self.configure(**{"my-shop-app": ("server",)})
         for folder, suggested in (
@@ -898,6 +918,38 @@ class Deinit(Linking):
         self.assertEqual(self.printed[: len(plan)], plan)
         self.assertGreaterEqual(printed_before_unload[0], len(plan))
 
+    def test_a_repository_with_a_commit_asks_git_its_top_folder_then_whether_it_has_one_and_nothing_else(self):
+        shop = self.root / "shop"
+        self.mac.git_runner.calls.clear()
+
+        self.assertEqual(self.run_cli("deinit", str(shop)), 0)
+
+        self.assertEqual(
+            self.mac.git_runner.calls,
+            [
+                ["/tools/git", "-C", str(shop), "rev-parse", "--show-toplevel"],
+                ["/tools/git", "-C", str(shop), "show-ref", "--head", "--quiet"],
+            ],
+        )
+        self.assertEqual(
+            self.printed,
+            [
+                'Unlinking "shop" (%s):' % shop,
+                "  - it is removed from the configuration",
+                "  - its free ready session, if one waits, ends, and its worktree is removed when nothing in it would be lost",
+                "  - its server %s is unloaded and removed" % SHOP,
+                "  - the worktrees of its sessions in use in %s are left as they are" % worktrees.folder(shop),
+                SERVICE + ": already loaded, nothing changed",
+                BLOG + ": already loaded, nothing changed",
+                SHOP + ": unloaded and removed",
+                "Check with: porchlight status, porchlight doctor",
+                'Removed "shop" from %s.' % self.file,
+                "Left as they are: the worktrees of its sessions in use, and its logs.",
+            ],
+        )
+        self.assertEqual(self.mac.launchctl.did(), [("unload", SHOP)])
+        self.assertEqual(self.saved().projects, (self.blog,))
+
     def test_for_a_folder_without_worktrees_the_plan_and_what_is_left_name_none(self):
         notes = self.root / "notes"
         notes.mkdir()
@@ -1098,6 +1150,81 @@ class Deinit(Linking):
         self.assertEqual(
             self.printed[-1], '"shop" stays in the configuration: its server could not be removed. Run this again.'
         )
+
+
+class WithoutGit(Linking):
+    """On a Mac without git, a folder in no git repository goes through init, doctor, a pass
+    and deinit, and git is never needed."""
+
+    def setUp(self):
+        super().setUp()
+        del self.mac.found["git"]
+        del self.mac.git  # as on a Mac without git: asking for it fails
+        self.notes = self.root / "notes"
+        self.notes.mkdir()
+
+        def answer(words):
+            if "new-session" in words:
+                session = words[-1].split("--session-id ")[1].split()[0]
+                self.mac.ps += f"501 claude --session-id {session} --remote-control\n"
+
+        def terminate(pid):
+            self.mac.terminated.append(pid)
+            self.mac.ps = "".join(line for line in self.mac.ps.splitlines(True) if not line.startswith("%d " % pid))
+
+        self.mac.tmux_runner.answers = answer
+        self.mac.terminate = terminate
+
+    def test_init_doctor_a_pass_and_deinit_work_in_the_folder_itself(self):
+        self.assertFalse(worktrees.has_git_entry(self.notes), "no .git in the folder or above it")
+        with self.assertRaises(tools.ToolNotFound):
+            self.mac.git
+
+        features = ("--feature", "ready-session", "--feature", "server")
+        code = self.run_cli("init", str(self.notes), "--permission-mode", "plan", *features, "--yes")
+
+        self.assertEqual(code, 0)
+        (project,) = self.saved().projects
+        self.assertEqual((project.name, project.path), ("notes", str(self.notes)))
+        self.assertIn('Linked "notes" (%s) in %s.' % (self.notes, self.file), self.printed)
+        self.printed.clear()
+
+        self.assertEqual(self.run_cli("doctor"), 0)
+
+        self.assertEqual(
+            self.printed[self.printed.index("notes") :],
+            [
+                "notes",
+                "  ok       folder %s" % self.notes,
+                "  ok       Claude Code (claude) at /tools/claude",
+                "  ok       tmux at /tools/tmux",
+                "  ok       no worktrees: it is not a git repository, so its sessions run in the folder itself and share it",
+                '  ok       permission mode "plan"',
+                "  ok       server agent %s.server.notes" % standins.LABEL,
+            ],
+        )
+        self.printed.clear()
+
+        self.assertEqual(self.run_cli("run", "--once"), 0)
+
+        self.assertEqual(self.printed, [])
+        (started,) = self.mac.tmux_runner.having("new-session")
+        self.assertEqual(started[started.index("-c") + 1], str(self.notes))
+        state = ready_sessions.load_state(self.mac.store(project, ready_sessions.STATE))
+        ((session, record),) = state["sessions"].items()
+        self.assertEqual((record["state"], record["worktree"], record["branch"]), ("free", str(self.notes), ""))
+        self.assertIn(f"--session-id {session} ", started[-1])
+        self.assertIn("prepared the free session %s" % session[:8], self.mac.log_text(project))
+        self.printed.clear()
+
+        self.assertEqual(self.run_cli("deinit", str(self.notes), "--yes"), 0)
+
+        self.assertEqual(self.saved().projects, ())
+        self.assertIn("notes: ended the free session it held", self.printed)
+        self.assertFalse([line for line in self.printed if "worktree" in line], self.printed)
+        self.assertEqual(self.mac.terminated, [501])
+        self.assertEqual(self.mac.git_runner.calls, [], "git is never run")
+        self.assertEqual(sorted(path.name for path in self.notes.iterdir()), [], "nothing is made in the folder")
 
 
 if __name__ == "__main__":

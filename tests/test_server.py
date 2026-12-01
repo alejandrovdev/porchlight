@@ -119,7 +119,11 @@ class Server(unittest.TestCase):
 
         self.assertEqual(self.done[1][2][:4], ["/tools/claude", "remote-control", "--spawn", "worktree"])
         self.assertEqual(self.done[1][2], server.command(self.project, "/tools/claude", self.mac.settings(self.project)))
-        self.assertEqual(len(self.mac.git_runner.having("show-ref", "--head", "--quiet")), 1)
+        self.assertEqual(
+            self.mac.git_runner.calls,
+            [["/tools/git", "-C", str(names.repository(self.project)), "show-ref", "--head", "--quiet"]],
+            "whether it has a commit, and nothing else",
+        )
 
 
 class Pass(unittest.TestCase):
