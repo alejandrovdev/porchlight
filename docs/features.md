@@ -15,6 +15,13 @@ is deleted with `git branch -d` only when every commit of it is on the base bran
 folder without worktrees, the server starts its sessions in the folder itself (see
 [below](#a-folder-without-worktrees)).
 
+The server, and every session it starts, runs with the environment your login shell builds,
+as a ready session does: what your `.zshrc` puts in `PATH`, such as a Node version
+manager's `node` or `~/.local/bin`, is found. The server asks the shell once, when it
+starts; when the shell fails or takes longer than 15 seconds, it starts with the service's
+environment instead, and its log, `agent.server.<project>.log`, says which (see
+[How porchlight works](how-it-works.md#the-environment-of-a-session)).
+
 ## `ready-session`
 
 The session waits hidden in porchlight's own tmux server (`tmux -L porchlight`), apart from

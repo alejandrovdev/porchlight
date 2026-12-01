@@ -12,6 +12,11 @@ session, the files it writes and its login agents. To report a vulnerability, fo
   a server runs
   `claude remote-control --spawn worktree --permission-mode <mode> --settings <file> --no-create-session-in-dir`,
   with `--spawn same-dir` in a folder that is not a git repository with a commit.
+- **Every session starts with the environment your login shell builds**, as a terminal tab
+  would. A ready session runs in a login shell (`zsh -l -i`); a server starts one when it
+  starts, reads the variables it exports and runs with them. So whatever your `.zprofile`
+  and `.zshrc` export, tokens included, reaches the server and every session it starts, as
+  it reaches the ready sessions. porchlight never logs those values or writes them to a file.
 - **porchlight never reads Claude Code's credentials and never calls Claude's servers.** It
   makes no network connection of its own. It reads the process list, git, its own files and
   the transcripts Claude Code writes in `~/.claude/projects` for the projects you linked.

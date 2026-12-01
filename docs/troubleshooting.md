@@ -153,6 +153,22 @@ An agent that is not loaded comes back with `porchlight start`; one that has no 
   awake.
 - While the Mac sleeps, nothing on it runs, so the app cannot reach its sessions.
 
+## A session does not find a tool
+
+A session that says `command not found` or `node not found` for a tool your terminal finds
+does not get the `PATH` your `.zshrc` builds.
+
+- For a server's session, read the line the server wrote when it last started, in
+  `agent.server.<project>.log`: `started with the login shell's environment`, or `the login
+  shell gave no environment (<why>): started with the service's`. Check that `zsh -l -i -c
+  true` ends at once in a terminal without asking anything; a shell that takes longer than
+  15 seconds is not waited for.
+- A server reads the environment once, when it starts. A change to `.zshrc` does not change
+  its definition, so `apply --servers` leaves it running: restart the servers with
+  `porchlight stop --servers`, then `porchlight start` (the sessions they started end; see
+  [Running and stopping](commands.md#running-and-stopping)).
+- A ready session reads it when it starts: the next one gets the change.
+
 ## A server uses an old permission mode
 
 A running server keeps the mode it started with. Restart it with `porchlight apply --servers`

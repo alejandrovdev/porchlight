@@ -2,9 +2,11 @@
 project (`test_passes` has the pass over a whole configuration). Nothing is started: the
 program that would replace this one is a stand-in."""
 
+import io
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import time
 import unittest
@@ -12,6 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from porchlight import names, passes, session_settings
+from porchlight.atoms import shell, tmux, tools
 from porchlight.features import server
 from tests import standins
 
@@ -25,6 +28,12 @@ class Server(unittest.TestCase):
         self.mac = standins.StandInMac(root)
         self.mac.environ["PATH"] = "/custom/bin"
         self.done = []
+        # The login shell fails unless a test says otherwise; what the server prints is kept.
+        self.shell = standins.Runner(lambda words: standins.result(1, stdout=b""))
+        self.out = io.StringIO()
+        for patcher in (mock.patch("subprocess.run", self.shell), mock.patch("sys.stdout", self.out)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def tearDown(self):
         self.scratch.cleanup()
@@ -124,6 +133,90 @@ class Server(unittest.TestCase):
             [["/tools/git", "-C", str(names.repository(self.project)), "show-ref", "--head", "--quiet"]],
             "whether it has a commit, and nothing else",
         )
+
+    # What the login shell prints: its greeting, the marker, then its variables, each ended by a NUL.
+    LOGIN = (
+        b"Welcome back\n" + shell.MARKER.encode() + b"\0"
+        b"PATH=/home/x/.fnm/bin:/home/x/.local/bin:/usr/bin\0HOME=/home/x\0NPM_TOKEN=a=b\0"
+        b"PWD=/srv\0SHLVL=1\0_=/usr/bin/env\0"
+    )
+
+    def test_starts_with_the_login_shells_environment_as_a_ready_session_does(self):
+        self.shell.answers = lambda words: standins.result(stdout=self.LOGIN)
+
+        self.run_server()
+
+        self.assertEqual(
+            self.done[-1][3],
+            {
+                "PATH": "/home/x/.fnm/bin:/home/x/.local/bin:/usr/bin"
+                ":/opt/homebrew/bin:/usr/local/bin:/bin:/usr/sbin:/sbin",
+                "HOME": "/home/x",
+                "NPM_TOKEN": "a=b",
+            },
+            "the shell's own PATH first, in its order; Homebrew's and the system's folders it lacks after",
+        )
+        self.assertEqual(self.shell.calls, [["/bin/zsh", "-lic", shell.PROGRAM]])
+        self.assertEqual(
+            self.shell.options[0]["env"],
+            tmux.clean_environment(self.mac.environ, tools.search_path("/custom/bin")),
+            "the shell starts from what a hidden session's shell starts from, with the service's PATH",
+        )
+        self.assertEqual(self.out.getvalue(), "started with the login shell's environment\n")
+
+    def test_with_the_login_shells_environment_the_command_line_is_the_same(self):
+        self.shell.answers = lambda words: standins.result(stdout=self.LOGIN)
+
+        self.run_server()
+
+        self.assertEqual([step[0] for step in self.done], ["cd", "exec"])
+        self.assertEqual(self.done[0][1], str(names.repository(self.project)))
+        self.assertEqual(
+            self.done[1][1:3],
+            (
+                "/tools/claude",
+                ["/tools/claude", "remote-control", "--spawn", "worktree", "--permission-mode", "plan",
+                 "--settings", str(self.mac.settings(self.project)), "--no-create-session-in-dir"],
+            ),
+        )  # fmt: skip
+
+    def test_when_the_login_shell_gives_no_environment_it_starts_with_the_services(self):
+        cases = [
+            (standins.result(1, stdout=self.LOGIN), "it exited with status 1"),
+            (subprocess.TimeoutExpired(["/bin/zsh"], 15), "it took longer than 15 seconds"),
+            (
+                FileNotFoundError(2, "No such file or directory"),
+                "it could not start: [Errno 2] No such file or directory",
+            ),
+            (standins.result(stdout=b"Welcome back\n"), "it printed no environment"),
+        ]
+        for answer, why in cases:
+            with self.subTest(why=why):
+                self.done.clear()
+                self.out.seek(0)
+                self.out.truncate()
+                self.shell.answers = lambda words, answer=answer: answer
+
+                self.run_server()
+
+                self.assertEqual(self.done[-1][3], server.environment(self.mac.environ))
+                self.assertEqual(self.done[-1][3]["PORCHLIGHT_LABEL"], standins.LABEL, "the service's, as before")
+                settings = self.mac.settings(self.project)
+                self.assertEqual(
+                    self.done[-1][1:3], ("/tools/claude", server.command(self.project, "/tools/claude", settings))
+                )
+                self.assertEqual(
+                    self.out.getvalue(), "the login shell gave no environment (%s): started with the service's\n" % why
+                )
+
+    def test_the_login_shell_is_asked_when_the_server_starts(self):
+        self.shell.answers = lambda words: standins.result(stdout=self.LOGIN)
+
+        with mock.patch.object(server.os, "execve") as execve, mock.patch.object(server.os, "chdir"):
+            server.run(self.project, self.mac)
+
+        self.assertEqual(len(self.shell.calls), 1)
+        self.assertEqual(execve.call_args.args[2]["HOME"], "/home/x")
 
 
 class Pass(unittest.TestCase):

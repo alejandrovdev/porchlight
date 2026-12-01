@@ -5,6 +5,15 @@ major version is 0, a minor release may change commands or the configuration fil
 
 ## [Unreleased]
 
+### Fixed
+
+- The sessions a project's Remote Control server started did not get the `PATH` your
+  `.zshrc` builds, as ready sessions do: a tool installed with a Node version manager or in
+  `~/.local/bin` was not found (`node not found`, `command not found: node`). The server now
+  starts with the environment of your login shell, asked when it starts, and so does every
+  session it starts; when the shell fails or takes longer than 15 seconds, it starts with
+  the service's environment as before. Its log says which.
+
 ## [1.1.0] - 2026-12-01
 
 ### Added

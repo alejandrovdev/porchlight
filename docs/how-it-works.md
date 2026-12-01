@@ -59,6 +59,24 @@ the configuration file or a session's transcript changes, and every 20 seconds o
   last one that parsed keeps being served until the file is fixed.
 - Only one service runs at a time. Sessions and tabs keep running when the service restarts.
 
+## The environment of a session
+
+launchd starts the service and the servers with next to no environment, so porchlight gives
+every session the one your login shell builds, as a terminal tab would:
+
+- A ready session runs in a login shell (`zsh -l -i`) inside porchlight's tmux server.
+- A project's Remote Control server asks a login shell for its environment when it starts
+  and runs with it, so every session it starts gets it too. The shell has 15 seconds;
+  when it fails, prints nothing usable or takes longer, the server starts with the
+  service's environment instead. The server's log says which one it started with.
+
+Both shells start from the same clean environment: your home folder, user name, language and
+SSH agent, and a `PATH` with Homebrew's and the system's folders. Whatever your `.zprofile`
+and `.zshrc` add (a Node version manager, `~/.local/bin`, variables you export) comes on
+top. `PATH` keeps the order your shell gave it and still holds Homebrew's and the system's
+folders. A server keeps the environment it started with: a change to `.zshrc` reaches its
+sessions once it restarts.
+
 ## The life of a session
 
 ```mermaid
