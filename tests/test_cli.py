@@ -379,6 +379,7 @@ class Doctor(CommandLine):
 
     def test_exits_one_when_a_check_fails(self):
         del self.mac.found["git"]
+        (self.root / "shop" / ".git").mkdir()  # a repository: git is needed to work in it
 
         self.assertEqual(self.run_cli("doctor"), 1)
 

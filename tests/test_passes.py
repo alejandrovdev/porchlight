@@ -201,6 +201,22 @@ class RemovedProject(Scratch):
         self.assertIn("removed the worktree porchlight-shop-aaaaaaaa", self.mac.log_text(shop))
         self.assertEqual([record["state"] for record in self.ready(blog).values()], ["free"], "the others go on")
 
+    def test_its_free_session_in_the_folder_itself_is_let_go_and_the_folder_is_left_as_it_is(self):
+        shop, blog = self.project("shop"), self.project("blog")
+        (self.root / "shop" / "notes.txt").write_text("kept\n", encoding="utf8")
+        self.ready_session(shop, A, "free", 501, worktree=str(names.repository(shop)), branch="")
+        self.ends_when_asked()
+
+        passes.run(config.Config("warp", (blog,)), self.mac)
+
+        self.assertEqual(self.mac.terminated, [501])
+        self.assertEqual(self.ready(shop), {})
+        self.assertIn("the ready session is turned off", self.mac.log_text(shop))
+        self.assertNotIn("worktree", self.mac.log_text(shop))
+        self.assertEqual((self.root / "shop" / "notes.txt").read_text(encoding="utf8"), "kept\n")
+        asked_of_shop = [call for call in self.mac.git_runner.calls if call[2] == str(names.repository(shop))]
+        self.assertEqual(asked_of_shop, [], "nothing to tidy in the folder itself")
+
     def test_its_sessions_in_use_and_its_closed_ones_are_left_as_they_are(self):
         shop = self.project("shop")
         self.ready_session(shop, A, "used", 501, prompt="Fix the header", shown=True)

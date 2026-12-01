@@ -11,7 +11,9 @@ question and its server's agent.
     listed_modes(mac)            the permission modes the installed Claude Code lists
 
 A project is asked only for what its features need: one without `ready-session` needs no
-tmux and no base branch, one without `tabs` no terminal. Nothing is changed and nothing is
+tmux and no base branch, one without `tabs` no terminal, and one whose folder is not a git
+repository with a commit no git and no base branch (its sessions run in the folder itself,
+without worktrees, and the check says so). Nothing is changed and nothing is
 started. The programs that run only answer: `claude --help`, to read the permission modes
 the installed Claude Code accepts; `claude auth status --json`, of which only whether
 someone is signed in is read (no account detail is printed or kept, and no credential is
@@ -260,9 +262,16 @@ def checks(project, mac, modes=installed_modes):
     else:
         advice = "create it, or correct `path` of the project in the configuration"
         results = [Check(MISSING, "folder %s" % folder, advice)]
-    for name in config.tools(project.features):
+    needed = config.tools(project.features)
+    # A folder with no git repository with a commit gets no worktrees, and so needs no git.
+    in_itself = there and "git" in needed and not ready_sessions.uses_worktrees(names.repository(project), mac)
+    for name in needed:
+        if name == "git" and in_itself:
+            continue
         results.append(terminal_check(mac) if name == TERMINAL else tool_check(name, mac, found))
-    if there and "git" in found:
+    if in_itself:
+        results.append(no_worktrees_check(project, mac))
+    elif there and "git" in found:
         if not worktrees.is_repository(mac.git, names.repository(project)):
             advice = "%s is not one: run `git init` in it, or correct `path`" % folder
             results.append(Check(PROBLEM, "git repository", advice))
@@ -281,6 +290,18 @@ def checks(project, mac, modes=installed_modes):
         results.append(mode_check(project, modes(found["claude"], mac)))
     results += trust_checks(project, mac)
     return results
+
+
+def no_worktrees_check(project, mac):
+    """What a folder that gets no worktrees is: in no git repository, or in one with no
+    commit yet. Its sessions run in it, which is a choice, not a problem."""
+    try:
+        mac.tool("git")
+        empty = worktrees.is_repository(mac.git, names.repository(project))
+    except tools.ToolNotFound:
+        empty = False  # no `.git` in it or above, or git would have been needed to tell
+    why = "its git repository has no commit yet" if empty else "it is not a git repository"
+    return Check(OK, "no worktrees", "%s, so its sessions run in the folder itself and share it" % why)
 
 
 def trust_checks(project, mac):

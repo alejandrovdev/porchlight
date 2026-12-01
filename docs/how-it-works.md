@@ -22,7 +22,7 @@ flowchart LR
         service["porchlight run<br/>the service"]
         tab["Terminal tab"]
 
-        subgraph project["Each project: a git repository"]
+        subgraph project["Each project: a folder, usually a git repository"]
             direction TB
             server["Remote Control server<br/>sessions the app creates"]
             ready["Ready session<br/>hidden in tmux"]
@@ -135,6 +135,13 @@ The base branch is the project's `base`, else the default branch git recorded fo
 repository's `origin`, else, for a repository without `origin`, the branch its main
 checkout is on. porchlight does not fetch: a new worktree starts from that branch as your
 repository knows it.
+
+A project's folder that is not a git repository, or is one where nothing was committed yet,
+gets no worktrees: each ready session runs in the folder itself, on no branch of its own,
+and the server starts its sessions there too (`--spawn same-dir`). The sessions then share
+the folder, and nothing is tidied when one ends. Whatever the case, porchlight only ever
+removes a folder right inside the repository's `.claude/worktrees`, never the project's own
+folder. See [Features](features.md#a-folder-without-worktrees).
 
 ## Text that comes from a session
 

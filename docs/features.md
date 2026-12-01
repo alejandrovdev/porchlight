@@ -11,7 +11,9 @@ removes its worktree if it is clean, its HEAD is on the base branch and no file
 `.worktreeinclude` lists was changed in it, and leaves it otherwise, saying why in the
 project's log; a worktree locked by anything but an ended Claude Code process is left locked
 (see [How porchlight works](how-it-works.md#the-life-of-a-session)). The worktree's branch
-is deleted with `git branch -d` only when every commit of it is on the base branch.
+is deleted with `git branch -d` only when every commit of it is on the base branch. In a
+folder without worktrees, the server starts its sessions in the folder itself (see
+[below](#a-folder-without-worktrees)).
 
 ## `ready-session`
 
@@ -62,3 +64,26 @@ closing the lid still puts the Mac to sleep: macOS decides that, so keep the lid
 Mac plugged in. On battery it drains the battery faster. To keep it awake on AC power only
 (`caffeinate -s`), choose `Only on AC power` in `setup`, or set `keep_awake = "plugged-in"`;
 the service picks up the change by itself.
+
+## A folder without worktrees
+
+A project's folder does not have to be a git repository. When it is not one, or is a
+repository where nothing was committed yet (`git init` alone), porchlight makes no worktree
+for it:
+
+- Each ready session runs in the project's folder itself, on no branch of its own; nothing
+  is made for it, and nothing is removed when it ends.
+- The server starts its sessions in the folder too (`claude remote-control --spawn
+  same-dir`), so there is no worktree of the server's to tidy.
+- The sessions share the folder: what one changes, the others see, and nothing keeps one
+  task's changes apart from another's.
+- git is not needed for such a project, and `base` is not used. `porchlight doctor` says
+  `no worktrees` and why, instead of checking the git repository and the base branch.
+- `live-view` and `resume-list` find the server's sessions by their worktrees, so in such a
+  folder they show none.
+
+Once the repository has a commit, each new ready session gets its own worktree again; a
+session that already runs in the folder stays there. The server decides as it starts, so a
+running one keeps starting its sessions in the folder until it starts again:
+`porchlight stop --servers`, then `porchlight start`, restarts it and ends the sessions it
+started.

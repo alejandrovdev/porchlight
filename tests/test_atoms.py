@@ -3,12 +3,15 @@ tab opener, the state file, the log, text from a session made printable and how 
 against scratch folders and stand-ins."""
 
 import json
+import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import porchlight
 from porchlight import config
@@ -143,6 +146,84 @@ class Worktrees(unittest.TestCase):
             runner.calls[0][3:],
             ["worktree", "add", "--lock", "--reason", "a reason", "-b", "new-branch", "/srv/shop/w", "origin/trunk"],
         )
+
+    def test_a_folder_gets_worktrees_only_in_a_git_repository_with_a_commit(self):
+        # What `git show-ref --head --quiet` exits with: a reference found, none (`git init`
+        # alone), and no repository at all.
+        for code, gets in ((0, True), (1, False), (128, False)):
+            with self.subTest(code=code):
+                runner = standins.Runner(lambda words, code=code: standins.result(returncode=code))
+
+                self.assertIs(worktrees.uses_worktrees(worktrees.Git("/tools/git", run=runner), "/srv/shop"), gets)
+                self.assertEqual(runner.calls, [["/tools/git", "-C", "/srv/shop", "show-ref", "--head", "--quiet"]])
+
+    def test_without_git_only_a_folder_with_a_git_entry_in_it_or_above_is_taken_for_a_repository(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            notes = root / "notes" / "drafts"
+            notes.mkdir(parents=True)
+            shop = root / "shop"
+            (shop / ".git").mkdir(parents=True)
+            (shop / "src").mkdir()
+            linked = root / "linked"  # a worktree or a submodule: its .git is a file
+            linked.mkdir()
+            (linked / ".git").write_text("gitdir: /srv/elsewhere\n", encoding="utf8")
+
+            self.assertFalse(worktrees.uses_worktrees(None, notes))
+            self.assertFalse(worktrees.uses_worktrees(None, root / "notes"))
+            for folder in (shop, shop / "src", linked):
+                with self.subTest(folder=folder.name):
+                    self.assertTrue(worktrees.uses_worktrees(None, folder), "git would be needed to tell")
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_real_git_tells_a_plain_folder_and_a_repository_with_no_commit_from_one_with_a_commit(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            git = worktrees.Git(shutil.which("git"))
+            for name in ("plain", "empty", "shop"):
+                (root / name).mkdir()
+            clean = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+            with mock.patch.dict(os.environ, clean):
+                for name in ("empty", "shop"):
+                    git(root / name, "init", "-q")
+                git(root / "shop", "-c", "user.name=Test", "-c", "user.email=t@example.com", "commit", "-q",
+                    "--allow-empty", "-m", "start")  # fmt: skip
+                (root / "shop" / "src").mkdir()
+
+                found = {name: worktrees.uses_worktrees(git, root / name) for name in ("plain", "empty", "shop", "shop/src")}
+
+        self.assertEqual(found, {"plain": False, "empty": False, "shop": True, "shop/src": True})
+
+    def test_only_a_folder_right_inside_the_repositorys_worktrees_folder_is_one_to_tidy(self):
+        inside = worktrees.in_worktrees_folder
+        self.assertTrue(inside("/srv/shop", "/srv/shop/.claude/worktrees/porchlight-shop-aaaaaaaa"))
+        self.assertTrue(inside("/srv/shop", "/srv/shop/.claude/worktrees/bridge-cse_01AAA"))
+        for path in (
+            "/srv/shop",
+            "/srv/shop/",
+            "/srv/shop/.claude/worktrees",
+            "/srv/shop/.claude/worktrees/..",
+            "/srv/shop/.claude/worktrees/one/two",
+            "/srv/shop/src",
+            "/srv/blog/.claude/worktrees/porchlight-blog-aaaaaaaa",
+            "/srv",
+            "",
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(inside("/srv/shop", path))
+
+    def test_a_link_in_the_worktrees_folder_counts_where_it_leads(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            shop = Path(os.path.realpath(scratch)) / "shop"
+            folder = shop / ".claude" / "worktrees"
+            folder.mkdir(parents=True)
+            (folder / "to-the-project").symlink_to(shop)
+            (folder / "to-elsewhere").symlink_to(shop.parent)
+            (folder / "real").mkdir()
+
+            self.assertFalse(worktrees.in_worktrees_folder(shop, folder / "to-the-project"))
+            self.assertFalse(worktrees.in_worktrees_folder(shop, folder / "to-elsewhere"))
+            self.assertTrue(worktrees.in_worktrees_folder(shop, folder / "real"))
 
 
 class Tmux(unittest.TestCase):

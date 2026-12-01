@@ -387,7 +387,8 @@ class Create(OnTheMac):
         ready_sessions.create(self.project, state, self.mac)
 
         self.assertEqual(len(state["sessions"]), 1)
-        self.assertEqual(subcommands(self.mac.git_runner), ["rev-parse", "symbolic-ref", "worktree add"])
+        # show-ref first: whether the folder is a repository with a commit, that gets worktrees.
+        self.assertEqual(subcommands(self.mac.git_runner), ["show-ref", "rev-parse", "symbolic-ref", "worktree add"])
         self.assertNotIn("worktreeinclude", self.mac.log_text(self.project))
 
     def test_writes_the_settings_its_session_starts_with(self):
@@ -1446,6 +1447,161 @@ class AfterTheMacRestarts(OnTheMac):
 
         self.assertNotIn(self.BOOT.split(), self.mac.asked)
         self.assertEqual(self.mac.tmux_runner.having("new-session"), [])
+
+
+class InTheFolderItself(OnTheMac):
+    """A project whose folder is in no git repository, or in one where nothing was committed
+    yet: its sessions run in the folder itself, with no worktree, no branch and nothing to
+    tidy."""
+
+    NO_REPOSITORY = standins.result(128, stderr="fatal: not a git repository (or any of the parent directories): .git\n")
+    NO_COMMIT = standins.result(1)  # `git init` alone: `git show-ref --head` finds no reference
+
+    def setUp(self):
+        super().setUp()
+        self.git(show_ref=self.NO_COMMIT)
+
+    def in_the_folder(self, state="used", session=A, **extra):
+        return self.record(state, session, worktree=str(self.repository), branch="", **extra)
+
+    def test_a_free_session_is_prepared_in_the_folder_itself_with_no_worktree_and_no_branch(self):
+        for answer in (self.NO_REPOSITORY, self.NO_COMMIT):
+            with self.subTest(code=answer.returncode):
+                self.tearDown()  # each case in a folder of its own
+                self.setUp()
+                self.git(show_ref=answer)
+                (self.repository / ".worktreeinclude").write_text(".env\n", encoding="utf8")
+                self.claude_starts()
+
+                ready_sessions.reconcile(self.project, self.mac)
+
+                ((session, record),) = self.saved()["sessions"].items()
+                self.assertEqual(
+                    (record["state"], record["worktree"], record["branch"], record["tmux"]),
+                    ("free", str(self.repository), "", "shop-" + session[:8]),
+                )
+                (started,) = self.mac.tmux_runner.having("new-session")
+                self.assertEqual(started[started.index("-c") + 1], str(self.repository))
+                self.assertIn(f"--session-id {session} ", started[-1])
+                self.assertEqual(subcommands(self.mac.git_runner), ["show-ref"], "no worktree, no branch, no copy")
+                self.assertEqual(self.mac.git_runner.calls[0][1:3], ["-C", str(self.repository)])
+                self.assertFalse((self.repository / ".claude").exists())
+                log = self.mac.log_text(self.project)
+                self.assertIn("prepared the free session %s" % session[:8], log)
+                self.assertNotIn("worktree", log)
+
+    def test_a_repository_with_a_commit_still_gives_each_session_its_own_worktree_and_branch(self):
+        self.git(
+            show_ref=standins.result(),
+            symbolic_ref=standins.result(stdout="origin/trunk\n"),
+            rev_parse=standins.result(returncode=1),
+        )
+        self.claude_starts()
+
+        ready_sessions.reconcile(self.project, self.mac)
+
+        ((session, record),) = self.saved()["sessions"].items()
+        worktree = self.repository / ".claude" / "worktrees" / ("porchlight-shop-" + session[:8])
+        self.assertEqual((record["worktree"], record["branch"]), (str(worktree), "porchlight-shop-" + session[:8]))
+        self.assertEqual(subcommands(self.mac.git_runner), ["show-ref", "rev-parse", "symbolic-ref", "worktree add"])
+        (started,) = self.mac.tmux_runner.having("new-session")
+        self.assertEqual(started[started.index("-c") + 1], str(worktree))
+
+    def test_a_session_that_ended_leaves_nothing_to_tidy_and_the_folder_is_never_touched(self):
+        (self.repository / "notes.txt").write_text("kept\n", encoding="utf8")
+        project = self.having()  # no free session is prepared after the one discarded
+        self.save({A: self.in_the_folder("used", prompt="Fix the header"), B: self.in_the_folder("free", B, shown=False)})
+
+        ready_sessions.reconcile(project, self.mac)
+
+        sessions = self.saved()["sessions"]
+        self.assertEqual(list(sessions), [A], "the free session nobody used is dropped")
+        self.assertEqual((sessions[A]["state"], sessions[A]["tidied"]), ("closed", True))
+        self.assertEqual((sessions[A]["worktree"], sessions[A]["branch"]), (str(self.repository), ""))
+        self.assertEqual(self.mac.git_runner.calls, [], "no worktree to remove and no branch to delete")
+        self.assertEqual((self.repository / "notes.txt").read_text(encoding="utf8"), "kept\n")
+        self.assertNotIn("worktree", self.mac.log_text(project))
+
+    def test_tidy_refuses_the_projects_folder_and_any_folder_that_is_not_right_in_its_worktrees_folder(self):
+        folder = self.repository / ".claude" / "worktrees"
+        nested = folder / "one" / "two"
+        nested.mkdir(parents=True)
+        to_the_project = folder / "porchlight-shop-bbbbbbbb"
+        to_the_project.symlink_to(self.repository)
+        elsewhere = Path(self.scratch.name) / "elsewhere"
+        elsewhere.mkdir()
+        self.git(show_ref=standins.result(), symbolic_ref=standins.result(stdout="origin/trunk\n"))
+
+        for path in (self.repository, folder, nested, to_the_project, elsewhere):
+            with self.subTest(path=path.name):
+                lines = []
+
+                self.assertIsNone(ready_sessions.tidy_worktree(self.project, str(path), self.mac, log=lines.append))
+
+                self.assertEqual(lines, ["left %s: only a worktree in %s is ever removed" % (path, folder)])
+                self.assertTrue(path.is_dir())
+        self.assertEqual(self.mac.git_runner.calls, [], "git is asked nothing about them")
+
+        worktree = self.worktree()
+        self.git(symbolic_ref=standins.result(stdout="origin/trunk\n"), branch=standins.result(stdout="porchlight-shop-aaaaaaaa\n"))
+        tidied = ready_sessions.tidy_worktree(self.project, str(worktree), self.mac, log=[].append)
+        self.assertEqual(tidied, ("removed", "porchlight-shop-aaaaaaaa"), "a worktree of the repository goes as before")
+        self.assertEqual(self.mac.git_runner.having("worktree", "remove")[0][-1], str(worktree))
+
+    def test_a_session_in_use_is_found_by_the_folders_transcripts_and_its_tab_opens_there(self):
+        free = self.in_the_folder("free", shown=False, tmux="shop-aaaaaaaa")
+        self.save({A: free})
+        self.transcript(A, free, {"type": "user", "message": {"content": "Fix the header"}})
+        self.mac.ps = f"301 claude --session-id {A} --remote-control\n"
+        self.claude_starts(pid=502)
+        starts = self.mac.tmux_runner.answers
+        self.mac.tmux_runner.answers = lambda words: (
+            standins.result(stdout="4242\n") if "list-clients" in words else starts(words)
+        )
+
+        ready_sessions.reconcile(self.project, self.mac)
+
+        sessions = self.saved()["sessions"]
+        self.assertEqual((sessions[A]["state"], sessions[A]["prompt"], sessions[A]["shown"]), ("used", "Fix the header", True))
+        (tab,) = self.terminal.tabs
+        self.assertEqual((tab.name, tab.directory), ("porchlight_ready_shop-aaaaaaaa", str(self.repository)))
+        (other,) = [record for session, record in sessions.items() if session != A]
+        self.assertEqual((other["state"], other["worktree"], other["branch"]), ("free", str(self.repository), ""))
+
+    def test_a_closed_session_reopens_in_a_tab_in_the_folder_and_nothing_is_made_for_it(self):
+        self.save({A: self.in_the_folder("closed", title="Header on phones", tidied=True)})
+        self.terminal.on_open = lambda tab: setattr(self.mac, "ps", f"601 claude --resume {A} --remote-control\n")
+
+        self.assertEqual(ready_sessions.reopen(self.project, "header", self.mac, out=self.printed.append), 0)
+
+        (tab,) = self.terminal.tabs
+        self.assertEqual(tab.directory, str(self.repository))
+        self.assertIn(f" --resume {A} ", tab.command)
+        self.assertEqual(self.mac.git_runner.calls, [], "it runs in the folder itself")
+        record = self.saved()["sessions"][A]
+        self.assertEqual((record["state"], record["worktree"], record["branch"]), ("used", str(self.repository), ""))
+        self.assertIn('Reopened "Header on phones"', self.printed[-1])
+
+    def test_after_the_mac_restarts_a_session_comes_back_in_the_folder(self):
+        earlier = self.mac.now - 7200
+        self.mac.outputs["/usr/sbin/sysctl -n kern.boottime"] = "{ sec = %d, usec = 0 } Tue Dec  1 10:57:04 2026\n" % (
+            self.mac.now - 60
+        )
+        self.save({A: self.in_the_folder("free", shown=False, started=earlier, changed=earlier)})
+
+        def answer(words):
+            if "new-session" in words:
+                self.mac.ps = f"601 claude --resume {A} --remote-control\n"
+
+        self.mac.tmux_runner.answers = answer
+
+        ready_sessions.reconcile(self.project, self.mac)
+
+        (started,) = self.mac.tmux_runner.having("new-session")
+        self.assertEqual(started[started.index("-c") + 1], str(self.repository))
+        self.assertIn(f" --resume {A} ", started[-1])
+        self.assertEqual(self.mac.git_runner.calls, [])
+        self.assertIn("resumed aaaaaaaa after the Mac started again", self.mac.log_text(self.project))
 
 
 if __name__ == "__main__":

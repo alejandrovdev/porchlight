@@ -10,7 +10,8 @@ session, the files it writes and its login agents. To report a vulnerability, fo
   Code configuration and account. Ready sessions run
   `claude --session-id <id> --permission-mode <mode> --settings <file> --append-system-prompt <note> --remote-control-session-name-prefix <prefix> --remote-control`;
   a server runs
-  `claude remote-control --spawn worktree --permission-mode <mode> --settings <file> --no-create-session-in-dir`.
+  `claude remote-control --spawn worktree --permission-mode <mode> --settings <file> --no-create-session-in-dir`,
+  with `--spawn same-dir` in a folder that is not a git repository with a commit.
 - **porchlight never reads Claude Code's credentials and never calls Claude's servers.** It
   makes no network connection of its own. It reads the process list, git, its own files and
   the transcripts Claude Code writes in `~/.claude/projects` for the projects you linked.
@@ -50,7 +51,7 @@ link; they are not rotated. They sit under `~/Library`, which only you can open;
 | `~/Library/Application Support/porchlight/service.lock` | held by the running service |
 | `~/Library/Logs/porchlight/` | `<project>.log`, `agent.service.log`, `agent.server.<project>.log` |
 | `~/Library/LaunchAgents/` | the login agents' files (below) |
-| `<repository>/.claude/worktrees/porchlight-<project>-<id>` | the ready sessions' worktrees, on branches of the same name |
+| `<repository>/.claude/worktrees/porchlight-<project>-<id>` | the ready sessions' worktrees, on branches of the same name (none in a folder that is not a git repository with a commit: its sessions run in the folder itself) |
 | `~/.claude/projects/<repository's folder>/` | the `/resume` copies (`resume-list`) |
 | `~/.warp/tab_configs/` | a tab's configuration, removed once the tab has opened |
 
@@ -59,7 +60,8 @@ deletes only inside folders that have it. The worktrees of the server's sessions
 (`.claude/worktrees/bridge-cse_...`) are made by Claude Code, not by porchlight; porchlight
 removes one once its session ended, only when nothing in it would be lost (see
 [How porchlight works](how-it-works.md#the-life-of-a-session)), and deletes its branch
-only when every commit of it is already on the base branch.
+only when every commit of it is already on the base branch. porchlight removes no folder
+but one right inside the repository's `.claude/worktrees`: never the project's own folder.
 
 ## Login agents
 

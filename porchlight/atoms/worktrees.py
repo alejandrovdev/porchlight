@@ -1,5 +1,7 @@
-"""Git worktrees: where a repository keeps them, and adding, locking and removing one."""
+"""Git worktrees: where a repository keeps them, whether a folder gets them at all, and
+adding, locking and removing one."""
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -27,6 +29,29 @@ def folder(repository):
 
 def of_server_session(repository, session):
     return folder(repository) / (SERVER_PREFIX + session)
+
+
+def in_worktrees_folder(repository, path):
+    """Whether a path is a folder right inside the repository's worktrees folder, links
+    resolved: the only place a worktree is ever removed from. Never the repository's own
+    folder, nor any folder above, beside or deeper."""
+    real = Path(os.path.realpath(path))
+    return real != Path(os.path.realpath(repository)) and real.parent == Path(os.path.realpath(folder(repository)))
+
+
+def uses_worktrees(git, directory):
+    """Whether sessions started in a folder get worktrees of their own: only when the folder
+    is in a git repository with at least one commit (any reference, HEAD's included). A
+    folder in no repository, or in one where nothing was committed yet (`git init` alone),
+    gets none: its sessions run in the folder itself.
+
+    `git` runs git; None when git is not installed. A folder with no `.git` in it or in a
+    folder above is then in no repository, and git is not needed; one with a `.git` is
+    taken to get worktrees, as before: git is needed to work in it, and to tell."""
+    if git is None:
+        start = Path(os.path.abspath(directory))
+        return any((place / ".git").exists() for place in (start, *start.parents))
+    return git(directory, "show-ref", "--head", "--quiet").returncode == 0
 
 
 def is_repository(git, directory):

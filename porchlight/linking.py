@@ -5,6 +5,10 @@ unlink one.
     init(chosen, configuration, mac, out, asker)     add or replace the project of a folder
     deinit(chosen, configuration, mac, out, asker)   remove the project of a folder, and its server
 
+`init` links the top folder of the git repository a folder is in, when that repository has
+a commit: its sessions get worktrees. Any other folder (in no repository, or in one with no
+commit yet) is linked as it is, and its sessions run in it.
+
 `setup` and `init` ask their screens through `asker` (drawn on the terminal, or plain
 questions) and change nothing until the last one is confirmed. A flag answers its screen
 beforehand; `--yes` takes what each other screen would start from, and confirms. A screen
@@ -20,7 +24,8 @@ installs, in front of the person, after the last confirmation and before saving.
 server started would end, and removes that one server; the other projects' running servers
 are left as they are. The free session that waits ends, and its worktree is removed when
 nothing in it would be lost; the worktrees of sessions in use are left as they are, and so
-are the logs.
+are the logs. A project whose sessions run in its folder itself has no worktree, and its
+plan names none.
 """
 
 import os
@@ -176,14 +181,26 @@ def chosen_folder(chosen):
     return Path(os.path.expanduser(chosen.folder)) if chosen.folder else Path.cwd()
 
 
+def project_folder(folder, mac):
+    """The folder a project of this folder is: the top folder of its git repository when
+    that has a commit, so that its sessions get worktrees; otherwise the folder itself, where
+    they run. None when git takes the folder for one in a repository but not among its files."""
+    if ready_sessions.uses_worktrees(folder, mac):
+        return worktrees.top_level(mac.git, folder)
+    return Path(os.path.realpath(folder))
+
+
 def init(chosen, configuration, mac, out, asker):
     folder = chosen_folder(chosen)
     if not folder.is_dir():
         out("%s is not a folder. %s" % (folder, NOTHING))
         return 1
-    top = worktrees.top_level(mac.git, folder)
+    top = project_folder(folder, mac)
     if top is None:
-        out("%s is not in a git repository, and the features need one: run `git init` in it first. %s" % (folder, NOTHING))
+        out(
+            "%s is in a git repository but not among its files (its .git folder, or a bare repository): run `%s` "
+            "in the repository's folder. %s" % (folder, names.command("init"), NOTHING)
+        )
         return 1
     existing = next((project for project in configuration.projects if same_folder(project.directory, top)), None)
     modes = doctor.listed_modes(mac)
@@ -287,14 +304,17 @@ def reach(record, mac):
         return ""
 
 
-def plan(project, remaining, loaded, files, live, used, mac):
-    """What deinit is about to do, in lines."""
+def plan(project, remaining, loaded, files, live, used, mac, own=True):
+    """What deinit is about to do, in lines. `own`: whether the project's sessions have
+    worktrees of their own, or run in its folder itself."""
     environ = mac.environ
     label = names.server_label(project.name, environ)
     service = names.service_label(environ)
     lines = ['Unlinking "%s" (%s):' % (project.name, project.path), "  - it is removed from the configuration"]
-    if project.has("ready-session"):
+    if project.has("ready-session") and own:
         lines.append("  - its free ready session, if one waits, ends, and its worktree is removed when nothing in it would be lost")
+    elif project.has("ready-session"):
+        lines.append("  - its free ready session, if one waits, ends")
     if label in loaded or label in files:
         line = "  - its server %s is unloaded and removed" % label
         if live:
@@ -307,7 +327,8 @@ def plan(project, remaining, loaded, files, live, used, mac):
         lines.append(
             '  - the session "%s" keeps running%s' % (ready_sessions.label(record, session), "; " + how if how else " in its terminal tab")
         )
-    lines.append("  - the worktrees of its sessions in use in %s are left as they are" % worktrees.folder(names.repository(project)))
+    if own:
+        lines.append("  - the worktrees of its sessions in use in %s are left as they are" % worktrees.folder(names.repository(project)))
     return lines
 
 
@@ -358,7 +379,8 @@ def deinit(chosen, configuration, mac, out, asker):
     ps_text = mac.processes()
     live = live_view.live_sessions(ps_text, worktrees.folder(names.repository(project))) if label in loaded else {}
     remaining = answers.without(configuration, project)
-    lines = plan(project, remaining, loaded, set(mine) | foreign, live, in_use(project, mac, ps_text), mac)
+    own = ready_sessions.uses_worktrees(names.repository(project), mac)
+    lines = plan(project, remaining, loaded, set(mine) | foreign, live, in_use(project, mac, ps_text), mac, own)
     for line in lines:
         out(line)
     if live and not confirmed(chosen, asker, lines, live, out):
@@ -372,7 +394,7 @@ def deinit(chosen, configuration, mac, out, asker):
     if not agents.let_go_of(project, mac, out):
         code = 1
     forget(project, mac, out)
-    out("Left as they are: the worktrees of its sessions in use, and its logs.")
+    out("Left as they are: the worktrees of its sessions in use, and its logs." if own else "Left as they are: its logs.")
     return code
 
 

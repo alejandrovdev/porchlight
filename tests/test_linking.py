@@ -44,6 +44,7 @@ class Linking(unittest.TestCase):
         self.mac = standins.StandInMac(self.root, standins.Terminal())
         self.mac.outputs[CLAUDE_HELP] = HELP
         self.repositories = []
+        self.without_commits = []  # repositories where nothing was committed yet (`git init` alone)
         self.mac.git_runner.answers = self.git
         self.printed = []
         self.errors = ""
@@ -60,12 +61,13 @@ class Linking(unittest.TestCase):
         return folder
 
     def git(self, words):
+        asked = Path(words[words.index("-C") + 1])
+        top = next((folder for folder in self.repositories if asked == folder or folder in asked.parents), None)
+        outside = standins.result(128, stderr="fatal: not a git repository (or any of the parent directories): .git\n")
         if "--show-toplevel" in words:
-            asked = Path(words[words.index("-C") + 1])
-            for folder in self.repositories:
-                if asked == folder or folder in asked.parents:
-                    return standins.result(stdout=str(folder) + "\n")
-            return standins.result(128, stderr="fatal: not a git repository (or any of the parent directories): .git\n")
+            return standins.result(stdout=str(top) + "\n") if top else outside
+        if "show-ref" in words:
+            return outside if top is None else standins.result(1 if top in self.without_commits else 0)
         if "symbolic-ref" in words:
             return standins.result(stdout="origin/main\n")
 
@@ -584,17 +586,50 @@ class RunInView(unittest.TestCase):
 
 
 class Init(Linking):
-    def test_outside_a_git_repository_it_refuses_saying_why(self):
-        folder = self.root / "notes"
-        folder.mkdir()
+    def test_a_folder_in_no_git_repository_is_linked_as_it_is(self):
+        notes = self.root / "notes"
+        inner = notes / "drafts"
+        inner.mkdir(parents=True)
+        for folder in (notes, inner):
+            with self.subTest(folder=folder.name):
+                self.file.unlink(missing_ok=True)
+                self.printed.clear()
 
-        self.assertEqual(self.run_cli("init", str(folder), keys=standins.Keys()), 1)
+                self.assertEqual(self.run_cli("init", str(folder), "--permission-mode", "plan", "--preset", "minimal", "--yes"), 0)
+
+                (project,) = self.saved().projects
+                self.assertEqual((project.name, project.path), (folder.name, str(folder)), "the folder itself")
+                self.assertIn('Linked "%s" (%s) in %s.' % (folder.name, folder, self.file), self.printed)
+                self.assertEqual(self.printed[-1], NEXT_SERVER)
+
+    def test_a_repository_with_no_commit_yet_is_linked_and_so_is_its_top_folder(self):
+        site = self.repository("site")
+        self.without_commits.append(site)
+
+        self.assertEqual(self.run_cli("init", str(site), "--permission-mode", "plan", "--preset", "minimal", "--yes"), 0)
+
+        (project,) = self.saved().projects
+        self.assertEqual((project.name, project.path), ("site", str(site)))
+        self.assertEqual(self.printed[-1], NEXT_SERVER)
+
+    def test_inside_a_repositorys_own_git_folder_it_refuses_saying_why(self):
+        shop = self.repository("shop")
+        inside = shop / ".git"
+        inside.mkdir()
+        answer = self.git
+        self.mac.git_runner.answers = lambda words: (
+            standins.result(128, stderr="fatal: this operation must be run in a work tree\n")
+            if "--show-toplevel" in words and words[2] == str(inside)
+            else answer(words)
+        )
+
+        self.assertEqual(self.run_cli("init", str(inside), keys=standins.Keys()), 1)
 
         self.assertEqual(
             self.printed,
             [
-                "%s is not in a git repository, and the features need one: run `git init` in it first. "
-                "Nothing was changed." % folder
+                "%s is in a git repository but not among its files (its .git folder, or a bare repository): run "
+                "`porchlight init` in the repository's folder. Nothing was changed." % inside
             ],
         )
         self.assertFalse(self.file.exists())
@@ -862,6 +897,29 @@ class Deinit(Linking):
         ]
         self.assertEqual(self.printed[: len(plan)], plan)
         self.assertGreaterEqual(printed_before_unload[0], len(plan))
+
+    def test_for_a_folder_without_worktrees_the_plan_and_what_is_left_name_none(self):
+        notes = self.root / "notes"
+        notes.mkdir()
+        plain = config.Project("notes", str(notes), "plan", ("server", "ready-session"), None, "notes")
+        configuration = config.Config("warp", self.both.projects + (plain,))
+        config.save(configuration, self.file)
+        agents.apply(configuration, self.mac, lambda line: None)
+
+        self.assertEqual(self.run_cli("deinit", str(notes)), 0)
+
+        self.assertEqual(
+            self.printed[:4],
+            [
+                'Unlinking "notes" (%s):' % notes,
+                "  - it is removed from the configuration",
+                "  - its free ready session, if one waits, ends",
+                "  - its server %s.server.notes is unloaded and removed" % standins.LABEL,
+            ],
+        )
+        self.assertFalse([line for line in self.printed if "worktree" in line], self.printed)
+        self.assertEqual(self.printed[-1], "Left as they are: its logs.")
+        self.assertEqual(self.saved().projects, self.both.projects)
 
     def test_removes_the_project_and_its_server_and_leaves_the_other_running_servers_alone(self):
         self.mac.found["tmux"] = "/elsewhere/bin/tmux"  # every definition changes

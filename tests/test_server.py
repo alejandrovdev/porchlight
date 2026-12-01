@@ -88,6 +88,39 @@ class Server(unittest.TestCase):
         self.assertEqual(json.loads(settings.read_text())["permissions"]["defaultMode"], "plan")
         self.assertFalse(session_settings.waiting(settings).exists())
 
+    def test_in_a_folder_without_a_commit_its_sessions_start_in_the_folder_itself(self):
+        # No repository (git exits 128), or `git init` alone (no reference: 1).
+        for code in (128, 1):
+            with self.subTest(code=code):
+                self.done.clear()
+                self.mac.git_runner = standins.Runner(lambda words, code=code: standins.result(code))
+                self.mac.git = server.worktrees.Git("/tools/git", run=self.mac.git_runner)
+
+                self.run_server()
+
+                settings = str(self.mac.settings(self.project))
+                self.assertEqual(self.done[0], ("cd", str(names.repository(self.project))))
+                self.assertEqual(
+                    self.done[1][2],
+                    [
+                        "/tools/claude", "remote-control", "--spawn", "same-dir", "--permission-mode", "plan",
+                        "--settings", settings, "--no-create-session-in-dir",
+                    ],
+                )  # fmt: skip
+                self.assertEqual(
+                    self.mac.git_runner.calls,
+                    [["/tools/git", "-C", str(names.repository(self.project)), "show-ref", "--head", "--quiet"]],
+                )
+
+    def test_in_a_repository_with_a_commit_each_session_still_gets_a_worktree(self):
+        self.mac.git_runner.answers = lambda words: standins.result(0)
+
+        self.run_server()
+
+        self.assertEqual(self.done[1][2][:4], ["/tools/claude", "remote-control", "--spawn", "worktree"])
+        self.assertEqual(self.done[1][2], server.command(self.project, "/tools/claude", self.mac.settings(self.project)))
+        self.assertEqual(len(self.mac.git_runner.having("show-ref", "--head", "--quiet")), 1)
+
 
 class Pass(unittest.TestCase):
     def setUp(self):
@@ -318,6 +351,19 @@ class BridgeWorktrees(unittest.TestCase):
         self.assertTrue(all(folder.is_dir() for folder in others))
         self.assertTrue(link.is_symlink() and self.repository.is_dir())
         self.assertEqual(self.mac.git_runner.calls, [])
+
+    def test_in_a_folder_without_a_commit_no_worktree_is_ever_tidied(self):
+        worktree = self.bridge()
+        listed = self.git
+        self.mac.git_runner.answers = lambda words: standins.result(1) if "show-ref" in words else listed(words)
+
+        self.tidy(times=3)
+
+        self.assertTrue(worktree.is_dir())
+        for words in (("worktree", "remove"), ("worktree", "unlock"), ("status",), ("merge-base",), ("branch", "-d")):
+            self.assertEqual(self.asked(*words), [], words)
+        line = "left bridge-%s: the project's folder is not a git repository with a commit" % ENDED
+        self.assertEqual(self.mac.log_text(self.project).count(line), 1)
 
     def test_a_git_error_leaves_everything_and_the_next_pass_tries_again(self):
         worktree = self.bridge()

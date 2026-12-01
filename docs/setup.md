@@ -5,7 +5,8 @@ beforehand, unlinking a folder, upgrading, and removing porchlight.
 
 ## What `setup` asks
 
-1. **Prerequisites**: Claude Code, git, tmux and each supported terminal app, each marked
+1. **Prerequisites**: Claude Code, git (needed only for projects that are git repositories),
+   tmux and each supported terminal app, each marked
    `ok` or `missing` with what to do about it. Nothing is installed from here. When Homebrew
    is there and something it installs is missing (Claude Code, git, tmux or Warp), the
    screen ends with a warning: the next screen can install them, which downloads software
@@ -85,10 +86,15 @@ does.
 - Links the git repository a folder is in. Run it at the top of the repository or in any
   folder inside it: the project is always the repository's top folder. Without `folder`,
   it uses the current one.
-- Outside a git repository it refuses and changes nothing:
+- A folder that is not in a git repository, or is in one where nothing was committed yet
+  (`git init` alone), is linked as it is: that folder is the project, and its sessions run
+  in it, without worktrees, sharing it (see
+  [Features](features.md#a-folder-without-worktrees)). Such a project needs no git.
+- Inside a repository's own `.git` folder, or in a bare repository, it refuses and changes
+  nothing:
 
   ```text
-  ~/notes is not in a git repository, and the features need one: run `git init` in it first. Nothing was changed.
+  ~/shop/.git is in a git repository but not among its files (its .git folder, or a bare repository): run `porchlight init` in the repository's folder. Nothing was changed.
   ```
 
 - In a folder that is linked already, it edits that project: the screens start from its
@@ -126,7 +132,7 @@ everything it is about to do, then:
 
 - removes the project from the configuration;
 - ends its free ready session, if one waits, and removes its worktree when nothing in it
-  would be lost;
+  would be lost (a project whose sessions run in its folder itself has none);
 - unloads and removes its server's background agent, if it has one: **the sessions that
   server started end**;
 - unloads and removes the service too when no project is left;

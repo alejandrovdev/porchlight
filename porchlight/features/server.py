@@ -1,6 +1,8 @@
 """The Remote Control server of a project: what lets the Claude mobile app create and
-archive sessions on the Mac. Each session gets its own git worktree and runs with the
-user's own Claude Code configuration.
+archive sessions on the Mac. In a git repository with a commit each session gets its own
+worktree; in any other folder (none, or `git init` alone) the server starts its sessions in
+the folder itself, and there is no worktree to tidy. Each runs with the user's own Claude
+Code configuration.
 
     run(project, mac)              become the server (what a background service runs)
     tidy_worktrees(project, mac)   remove the worktrees of its sessions that ended, when
@@ -28,8 +30,8 @@ Claude Code locked it (its reason starts with "claude ") and no process the reas
 runs; any other lock leaves it as it is, still locked. Each worktree is checked once after
 its session ends, and again when something in it or in the repository's branches changed,
 or when the process that held its lock ended; the log says why a worktree is left only when
-that reason is new. A folder of another name, a link, and anything unclear (a git error)
-are left alone.
+that reason is new. A folder of another name, a link, anything unclear (a git error), and
+every folder of a project whose folder is not a git repository with a commit are left alone.
 
 Once a worktree is removed, its branch goes too (`git branch -d`, never `-D`), only when it
 is the branch Claude Code made for that session (`worktree-bridge-<session>`), the worktree
@@ -38,6 +40,7 @@ base branch. Otherwise the branch stays and the log says why, once: the branch i
 only when its worktree is removed. Any other branch is never touched.
 """
 
+import functools
 import os
 import re
 from pathlib import Path
@@ -51,14 +54,18 @@ QUIET = 600  # seconds a worktree and its transcript stay unchanged before its s
 BRIDGE = re.compile(re.escape(worktrees.SERVER_PREFIX) + live_view.SESSION.pattern)
 CLAUDE_LOCK = "claude "  # how Claude Code's own lock reasons start: "claude agent agent-<id> (pid N start ...)"
 LOCK_PID = re.compile(r"\bpid (\d+)")
+WORKTREE, SAME_DIR = "worktree", "same-dir"  # where `claude remote-control --spawn` starts a session
+NO_COMMIT = "the project's folder is not a git repository with a commit"
 
 
-def command(project, claude, settings):
+def command(project, claude, settings, spawn=WORKTREE):
+    """What the server runs: its sessions each in a worktree, or with `SAME_DIR` in the
+    project's folder itself."""
     return [
         claude,
         "remote-control",
         "--spawn",
-        "worktree",
+        spawn,
         "--permission-mode",
         project.permission_mode,
         "--settings",
@@ -74,14 +81,18 @@ def environment(environ):
 
 
 def run(project, mac, execute=None, chdir=None):
-    """Start the server in the project's folder; this process becomes the server."""
+    """Start the server in the project's folder; this process becomes the server. Its
+    sessions each get a worktree when the folder is a git repository with a commit, and
+    run in the folder itself otherwise: decided now, as the server starts."""
     claude = mac.claude
     settings = mac.settings(project)
+    repository = names.repository(project)
+    spawn = WORKTREE if ready_sessions.uses_worktrees(repository, mac) else SAME_DIR
     mac.make_state_root()  # the server may be the first to write in it
     session_settings.stage(project, settings)
     session_settings.install_pending(settings)  # no server runs yet: what waited goes in now
-    (chdir or os.chdir)(names.repository(project))
-    (execute or os.execve)(claude, command(project, claude, settings), environment(mac.environ))
+    (chdir or os.chdir)(repository)
+    (execute or os.execve)(claude, command(project, claude, settings, spawn), environment(mac.environ))
 
 
 def bridge_folders(repository):
@@ -240,6 +251,8 @@ def tidy_worktrees(project, mac):
             ):
                 due.append((name, path))
         listed = listed_worktrees(mac, repository) if due else None
+        # Whether the folder gets worktrees at all: asked once, before the first is tidied.
+        gets_worktrees = functools.cache(lambda: ready_sessions.uses_worktrees(repository, mac))
         for name, path in due if listed is not None else ():  # git could not tell: the next pass asks again
             real = os.path.realpath(path)
             said = None  # why it is left
@@ -250,6 +263,9 @@ def tidy_worktrees(project, mac):
             elif waits_for is not None:
                 said = "left %s: it is locked" % name + (" (%s)" % listed[real] if listed[real] else "")
                 outcome = "locked"
+            elif not gets_worktrees():
+                said = "left %s: %s" % (name, NO_COMMIT)  # its server starts sessions in the folder itself
+                outcome = "no worktrees"
             else:
                 lines = []
                 tidied = ready_sessions.tidy_worktree(project, path, mac, log=lines.append)
