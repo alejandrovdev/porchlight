@@ -157,6 +157,26 @@ class Worktrees(unittest.TestCase):
                 self.assertIs(worktrees.uses_worktrees(worktrees.Git("/tools/git", run=runner), "/srv/shop"), gets)
                 self.assertEqual(runner.calls, [["/tools/git", "-C", "/srv/shop", "show-ref", "--head", "--quiet"]])
 
+    def test_a_repository_whose_git_fails_keeps_its_worktrees_so_its_sessions_never_run_in_it(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            shop = Path(scratch) / "shop"
+            (shop / ".git").mkdir(parents=True)
+            for code in (1, 128):  # Apple's git without its command line tools exits 1 to everything
+                with self.subTest(code=code):
+                    broken = standins.Runner(lambda words, code=code: standins.result(returncode=code, stderr="xcrun: error"))
+
+                    self.assertTrue(worktrees.uses_worktrees(worktrees.Git("/tools/git", run=broken), shop))
+            # git answers: a repository where nothing was committed yet runs in its folder.
+            empty = standins.Runner(
+                lambda words: standins.result(stdout="true\n") if "rev-parse" in words else standins.result(returncode=1)
+            )
+
+            self.assertFalse(worktrees.uses_worktrees(worktrees.Git("/tools/git", run=empty), shop))
+            self.assertEqual(
+                [call[3:] for call in empty.calls],
+                [["show-ref", "--head", "--quiet"], ["rev-parse", "--is-inside-work-tree"]],
+            )
+
     def test_without_git_only_a_folder_with_a_git_entry_in_it_or_above_is_taken_for_a_repository(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)

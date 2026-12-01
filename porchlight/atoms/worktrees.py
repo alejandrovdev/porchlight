@@ -47,11 +47,25 @@ def uses_worktrees(git, directory):
 
     `git` runs git; None when git is not installed. A folder with no `.git` in it or in a
     folder above is then in no repository, and git is not needed; one with a `.git` is
-    taken to get worktrees, as before: git is needed to work in it, and to tell."""
+    taken to get worktrees, as before: git is needed to work in it, and to tell.
+
+    A folder with a `.git` where git finds no reference runs in the folder only when git
+    answers that it is in a repository: a git that fails (Apple's git without its command
+    line tools exits 1 to everything) leaves it taken for a repository with worktrees, so
+    its sessions never run in a checkout someone works in."""
     if git is None:
-        start = Path(os.path.abspath(directory))
-        return any((place / ".git").exists() for place in (start, *start.parents))
-    return git(directory, "show-ref", "--head", "--quiet").returncode == 0
+        return has_git_entry(directory)
+    if git(directory, "show-ref", "--head", "--quiet").returncode == 0:
+        return True
+    if not has_git_entry(directory):
+        return False
+    return not is_repository(git, directory)
+
+
+def has_git_entry(directory):
+    """Whether a folder, or a folder above it, has a `.git` in it."""
+    start = Path(os.path.abspath(directory))
+    return any((place / ".git").exists() for place in (start, *start.parents))
 
 
 def is_repository(git, directory):
