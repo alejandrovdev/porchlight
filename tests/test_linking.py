@@ -921,6 +921,37 @@ class Deinit(Linking):
         self.assertEqual(self.printed[-1], "Left as they are: its logs.")
         self.assertEqual(self.saved().projects, self.both.projects)
 
+    def test_for_a_folder_without_worktrees_it_asks_while_any_servers_session_runs(self):
+        notes = self.root / "notes"
+        notes.mkdir()
+        plain = config.Project("notes", str(notes), "plan", ("server", "ready-session"), None, "notes")
+        configuration = config.Config("warp", self.both.projects + (plain,))
+        config.save(configuration, self.file)
+        agents.apply(configuration, self.mac, lambda line: None)
+        # A server's session with no worktree: whose server started it cannot be told.
+        self.mac.ps += f"702 claude --print --sdk-url wss://example.invalid/x --session-id {LIVE}\n"
+
+        self.assertEqual(self.run_cli("deinit", str(notes)), 1)
+
+        self.assertIn(
+            "  - its server %s.server.notes is unloaded and removed: the sessions it started, if any, end"
+            % standins.LABEL,
+            self.printed,
+        )
+        self.assertEqual(
+            self.printed[-1],
+            "Its server may run sessions, which would end. Confirm in a terminal, or give --yes. Nothing was changed.",
+        )
+        self.assertEqual(self.saved().projects, configuration.projects)
+
+        keys = standins.Keys("n")
+        self.assertEqual(self.run_cli("deinit", str(notes), keys=keys), 1)
+        self.assertEqual(keys.shown[-1].question, "End the sessions its server started, if any, and unlink it?")
+        self.assertEqual(self.saved().projects, configuration.projects)
+
+        self.assertEqual(self.run_cli("deinit", str(notes), "--yes"), 0)
+        self.assertEqual(self.saved().projects, self.both.projects)
+
     def test_removes_the_project_and_its_server_and_leaves_the_other_running_servers_alone(self):
         self.mac.found["tmux"] = "/elsewhere/bin/tmux"  # every definition changes
 

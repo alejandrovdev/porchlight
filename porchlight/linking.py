@@ -304,9 +304,10 @@ def reach(record, mac):
         return ""
 
 
-def plan(project, remaining, loaded, files, live, used, mac, own=True):
+def plan(project, remaining, loaded, files, live, used, mac, own=True, unsure=False):
     """What deinit is about to do, in lines. `own`: whether the project's sessions have
-    worktrees of their own, or run in its folder itself."""
+    worktrees of their own, or run in its folder itself. `unsure`: whether sessions its
+    server started may run though none can be told apart (a folder without worktrees)."""
     environ = mac.environ
     label = names.server_label(project.name, environ)
     service = names.service_label(environ)
@@ -319,6 +320,8 @@ def plan(project, remaining, loaded, files, live, used, mac, own=True):
         line = "  - its server %s is unloaded and removed" % label
         if live:
             line += ": the %s it started %s" % (agents.counted(len(live), "session", "sessions"), "ends" if len(live) == 1 else "end")
+        elif unsure:
+            line += ": the sessions it started, if any, end"
         lines.append(line)
     if not remaining.projects and (service in loaded or service in files):
         lines.append("  - the service %s is unloaded and removed: no project is left" % service)
@@ -333,14 +336,16 @@ def plan(project, remaining, loaded, files, live, used, mac, own=True):
 
 
 def confirmed(chosen, asker, lines, live, out):
-    """Whether the sessions a server started may end: --yes, or yes at a terminal."""
+    """Whether the sessions a server started may end: --yes, or yes at a terminal. Without
+    `live`, its server may run sessions that cannot be counted."""
     if chosen.yes:
         return True
     count = agents.counted(len(live), "session", "sessions")
+    runs = "runs %s" % count if live else "may run sessions"
     if not asker.terminal:
-        out("Its server runs %s, which would end. Confirm in a terminal, or give --yes. %s" % (count, NOTHING))
+        out("Its server %s, which would end. Confirm in a terminal, or give --yes. %s" % (runs, NOTHING))
         return False
-    question = "End the %s its server started, and unlink it?" % count
+    question = "End the %s its server started, and unlink it?" % count if live else "End the sessions its server started, if any, and unlink it?"
     step = ui.Screen(answers.CONFIRM, "--yes", lambda given: Confirm("Unlink", tuple(lines), question))
     if asker.ask(ui.Sequence.start([step])).state != ui.DONE:
         out(NOTHING)
@@ -380,10 +385,13 @@ def deinit(chosen, configuration, mac, out, asker):
     live = live_view.live_sessions(ps_text, worktrees.folder(names.repository(project))) if label in loaded else {}
     remaining = answers.without(configuration, project)
     own = ready_sessions.uses_worktrees(names.repository(project), mac)
-    lines = plan(project, remaining, loaded, set(mine) | foreign, live, in_use(project, mac, ps_text), mac, own)
+    # In a folder without worktrees its server's sessions cannot be told from another
+    # server's: while any server's session runs, it asks as if they were its own.
+    unsure = label in loaded and not own and bool(live_view.server_processes(ps_text))
+    lines = plan(project, remaining, loaded, set(mine) | foreign, live, in_use(project, mac, ps_text), mac, own, unsure)
     for line in lines:
         out(line)
-    if live and not confirmed(chosen, asker, lines, live, out):
+    if (live or unsure) and not confirmed(chosen, asker, lines, live, out):
         return 1
     code = agents.apply(remaining, mac, out, servers=[project.name])
     if mac.launchd.state(label) != launchd.GONE or launchd.file(mac.launch_agents, label).exists():

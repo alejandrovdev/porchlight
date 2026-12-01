@@ -80,7 +80,8 @@ for it:
 - git is not needed for such a project, and `base` is not used. `porchlight doctor` says
   `no worktrees` and why, instead of checking the git repository and the base branch.
 - `live-view` and `resume-list` find the server's sessions by their worktrees, so in such a
-  folder they show none.
+  folder they show none. For the same reason `deinit` cannot count them: while any server's
+  session runs on the Mac, it asks before it ends the project's server (`--yes` answers).
 
 Once the repository has a commit, each new ready session gets its own worktree again; a
 session that already runs in the folder stays there. The server decides as it starts, so a

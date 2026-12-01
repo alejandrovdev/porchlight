@@ -249,7 +249,8 @@ def parser():
             "init",
             init,
             "Link a project's folder, asking what it needs.",
-            details="Link a project's folder (a git repository, or a folder in one): choose its name, permission "
+            details="Link a project's folder (a git repository, a folder in one, or any other folder, whose "
+            "sessions then run in the folder itself): choose its name, permission "
             "mode and features, save it in the configuration and bring the agents up to date. A folder that is "
             "linked already has its settings replaced.",
         )
