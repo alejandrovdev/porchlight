@@ -160,9 +160,11 @@ does not get the `PATH` your `.zshrc` builds.
 
 - For a server's session, read the line the server wrote when it last started, in
   `agent.server.<project>.log`: `started with the login shell's environment`, or `the login
-  shell gave no environment (<why>): started with the service's`. Check that `zsh -l -i -c
-  true` ends at once in a terminal without asking anything; a shell that takes longer than
-  15 seconds is not waited for.
+  shell gave no environment (<why>): started with the service's`. Check that
+  `time /bin/zsh -lic 'env -0' </dev/null >/dev/null` ends at once in a terminal without
+  asking anything: porchlight reads the environment the same way and waits 15 seconds at
+  most. A program `.zshrc` leaves running in the background with the shell's output open
+  (`some-command &!`) keeps it waiting; send that program's output elsewhere (`>/dev/null`).
 - A server reads the environment once, when it starts. A change to `.zshrc` does not change
   its definition, so `apply --servers` leaves it running: restart the servers with
   `porchlight stop --servers`, then `porchlight start` (the sessions they started end; see
