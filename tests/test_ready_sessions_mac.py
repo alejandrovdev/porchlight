@@ -434,8 +434,9 @@ class Create(OnTheMac):
 
 
 @unittest.skipUnless(shutil.which("git"), "git is not installed")
-class WorktreeInclude(OnTheMac):
-    """A new session's worktree gets the files .worktreeinclude lists, before it starts."""
+class WithRealGit(OnTheMac):
+    """The project's folder is a real git repository with one commit on main, and the Mac's
+    git is the real one."""
 
     def setUp(self):
         super().setUp()
@@ -449,6 +450,22 @@ class WorktreeInclude(OnTheMac):
         self.real_git("add", "-A")
         self.real_git("commit", "-q", "-m", "start")
         self.mac.git = worktrees.Git(shutil.which("git"))
+
+    def real_git(self, *arguments):
+        return subprocess.run(
+            [shutil.which("git"), "-C", str(self.repository), "-c", "user.name=Test", "-c", "user.email=t@example.com"]
+            + list(arguments),
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+
+
+class WorktreeInclude(WithRealGit):
+    """A new session's worktree gets the files .worktreeinclude lists, before it starts."""
+
+    def setUp(self):
+        super().setUp()
         self.seen_at_start = []
 
         def answer(words):
@@ -459,14 +476,6 @@ class WorktreeInclude(OnTheMac):
                 self.mac.ps += f"501 claude --session-id {session} --remote-control\n"
 
         self.mac.tmux_runner.answers = answer
-
-    def real_git(self, *arguments):
-        subprocess.run(
-            [shutil.which("git"), "-C", str(self.repository), "-c", "user.name=Test", "-c", "user.email=t@example.com"]
-            + list(arguments),
-            check=True,
-            capture_output=True,
-        )
 
     def create(self):
         state = {"sessions": {}, "read": {}, "failures": 0, "retry_after": 0}
@@ -584,6 +593,56 @@ class WorktreeInclude(OnTheMac):
         self.assertEqual(record["state"], "free")
         self.assertEqual(self.seen_at_start, [False])
         self.assertNotIn("worktreeinclude", self.mac.log_text(self.project))
+
+
+class TidyGuardWithRealGit(WithRealGit):
+    """Tidying, against a real repository: only a folder right inside its worktrees folder is
+    ever removed; anything else is left as it is and git is asked nothing about it."""
+
+    def setUp(self):
+        super().setUp()
+        self.asked = []  # the git commands run, each as its words
+
+        def recording(words, **options):
+            self.asked.append(list(words[3:]))  # without the tool and its folder
+            return subprocess.run(words, **options)
+
+        self.mac.git.run = recording
+
+    def test_a_link_to_the_project_outside_the_worktrees_folder_and_the_folders_above_it_are_left(self):
+        folder = worktrees.folder(self.repository)
+        folder.mkdir(parents=True)
+        link = Path(self.scratch.name) / "to-the-project"
+        link.symlink_to(self.repository)
+        listed = self.real_git("worktree", "list", "--porcelain")
+
+        for path in (str(link), str(folder / ".."), str(self.repository / ".claude")):
+            with self.subTest(path=path):
+                lines = []
+
+                self.assertIsNone(ready_sessions.tidy_worktree(self.project, path, self.mac, log=lines.append))
+
+                self.assertEqual(lines, ["left %s: only a worktree in %s is ever removed" % (path, folder)])
+                self.assertTrue(Path(path).is_dir())
+        self.assertEqual(self.asked, [], "git is asked nothing about them")
+        self.assertEqual(self.real_git("worktree", "list", "--porcelain"), listed)
+        self.assertEqual(self.real_git("status", "--porcelain"), "", "the project's files are as they were")
+        self.assertTrue(folder.is_dir())
+
+    def test_a_clean_worktree_on_the_base_is_still_removed_with_its_branch(self):
+        path = self.worktree(make=False)
+        branch = names.branch(self.project, A)
+        self.real_git("worktree", "add", "--lock", "--reason", "a ready session", "-b", branch, str(path), "main")
+        lines = []
+
+        tidied = ready_sessions.tidy_worktree(self.project, str(path), self.mac, log=lines.append)
+
+        self.assertEqual(tidied, ("removed", branch))
+        self.assertEqual(lines, ["removed the worktree %s" % path.name])
+        self.assertFalse(path.exists())
+        self.assertIn(["worktree", "remove", str(path)], self.asked)
+        self.assertEqual(self.real_git("branch", "--list", branch), "", "its branch was made for it: it goes too")
+        self.assertEqual(self.real_git("worktree", "list", "--porcelain").count("worktree "), 1, "the main checkout")
 
 
 class Reconcile(OnTheMac):
@@ -1521,6 +1580,44 @@ class InTheFolderItself(OnTheMac):
         self.assertEqual(self.mac.git_runner.calls, [], "no worktree to remove and no branch to delete")
         self.assertEqual((self.repository / "notes.txt").read_text(encoding="utf8"), "kept\n")
         self.assertNotIn("worktree", self.mac.log_text(project))
+
+    def test_after_a_first_commit_its_sessions_in_the_folder_end_untouched_and_the_next_one_gets_a_worktree(self):
+        self.git(
+            show_ref=standins.result(),  # something was committed since these sessions started
+            symbolic_ref=standins.result(stdout="origin/trunk\n"),
+            rev_parse=standins.result(returncode=1),
+        )
+        (self.repository / "notes.txt").write_text("kept\n", encoding="utf8")
+        self.save({A: self.in_the_folder("used", prompt="Fix the header"), B: self.in_the_folder("archived", B)})
+        self.claude_starts()
+
+        ready_sessions.reconcile(self.project, self.mac)
+
+        sessions = self.saved()["sessions"]
+        ended = {
+            session: (record["state"], record["tidied"], record["worktree"], record["branch"])
+            for session, record in sessions.items()
+            if session in (A, B)
+        }
+        self.assertEqual(
+            ended, {A: ("closed", True, str(self.repository), ""), B: ("archived", True, str(self.repository), "")}
+        )
+        (new,) = set(sessions) - {A, B}
+        worktree = self.repository / ".claude" / "worktrees" / ("porchlight-shop-" + new[:8])
+        self.assertEqual(
+            (sessions[new]["state"], sessions[new]["worktree"], sessions[new]["branch"]),
+            ("free", str(worktree), "porchlight-shop-" + new[:8]),
+        )
+        self.assertEqual(subcommands(self.mac.git_runner), ["show-ref", "rev-parse", "symbolic-ref", "worktree add"])
+        self.assertEqual(self.mac.git_runner.having("worktree", "add")[0][-2], str(worktree))
+        self.assertFalse(
+            [call for call in self.mac.git_runner.calls if str(self.repository) in call[3:]],
+            "the project's folder is never named as a worktree to unlock or remove",
+        )
+        self.assertEqual((self.repository / "notes.txt").read_text(encoding="utf8"), "kept\n")
+        log = self.mac.log_text(self.project)
+        self.assertNotIn("left %s" % self.repository, log)
+        self.assertIn("prepared the free session %s" % new[:8], log)
 
     def test_tidy_refuses_the_projects_folder_and_any_folder_that_is_not_right_in_its_worktrees_folder(self):
         folder = self.repository / ".claude" / "worktrees"
