@@ -92,8 +92,15 @@ file `.worktreeinclude` lists in it is the repository's own, unchanged (a copy c
 the worktree, or a listed file only the worktree has, keeps it); other ignored files, such
 as build output, are removed with it. Otherwise it is left where it is for you to pick up,
 and the project's log says why.
-Closing a session's tab ends the session; it then counts as closed, and `reopen` brings it
-back.
+Closing a session's tab ends the session, and Claude Code archives it in the app; it then
+counts as closed, and `reopen` brings it back.
+
+A shutdown ends the sessions without a word to the app, which keeps them listed, offline.
+When the Mac starts again, the service's first pass resumes, hidden, the ready session and
+each session that was in use, as the same sessions: they come back online, a session in
+use gets its tab again, and no other ready session is prepared. porchlight tells a shutdown
+from a closed tab by the time the Mac started. A session that does not start again is
+dropped (the ready one, which a new one replaces) or counts as closed (one in use).
 
 If the repository has a `.worktreeinclude` file at its top level, a new session's worktree
 gets a copy of the files it lists before the session starts, as Claude Code does for the

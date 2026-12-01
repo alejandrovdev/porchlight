@@ -18,7 +18,9 @@ is deleted with `git branch -d` only when every commit of it is on the base bran
 The session waits hidden in porchlight's own tmux server (`tmux -L porchlight`), apart from
 any tmux you run. Its name in the app starts with the project's session prefix, which is the
 project's name unless you set `session_prefix`. Turning the feature off ends the session
-that waits; sessions in use are followed until they end.
+that waits; sessions in use are followed until they end. After the Mac restarts, the
+session that waited, and each session that was in use, come back as the same sessions in
+the app (see [How porchlight works](how-it-works.md#the-life-of-a-session)).
 
 ## `tabs`
 
