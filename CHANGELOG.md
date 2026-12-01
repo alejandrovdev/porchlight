@@ -23,6 +23,9 @@ major version is 0, a minor release may change commands or the configuration fil
 
 ### Fixed
 
+- Installed with Homebrew, porchlight did not recognize the read-only view of a server's
+  session it had just opened, took the tab for failed and opened it again, up to six tabs
+  for one session. It now recognizes the view the Homebrew command runs.
 - A restart of the Mac no longer leaves the ready session offline in the app with a new one
   beside it: the ready session comes back as the same session.
 - The troubleshooting guide says what Claude Code does now: closing a session's tab
