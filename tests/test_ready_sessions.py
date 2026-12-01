@@ -125,8 +125,8 @@ class Summarize(unittest.TestCase):
 
 
 class Plan(unittest.TestCase):
-    def plan(self, sessions, live, summaries=None, create=True, now=STARTED + 10, tabs=True, ready=True):
-        return ready_sessions.plan(sessions, live, summaries or {}, create, now, tabs, ready)
+    def plan(self, sessions, live, summaries=None, create=True, now=STARTED + 10, tabs=True, ready=True, booted=0.0):
+        return ready_sessions.plan(sessions, live, summaries or {}, create, now, tabs, ready, booted)
 
     def test_a_hidden_free_session_waits_without_a_tab(self):
         sessions = {A: known("free", shown=False, tmux="shop-aaaaaaaa")}
@@ -218,6 +218,59 @@ class Plan(unittest.TestCase):
 
         self.assertEqual(new, {})
         self.assertEqual(actions, [("discard", free), ("create",)])
+
+    def test_a_free_session_that_ended_with_the_shutdown_is_resumed_and_no_other_is_prepared(self):
+        free = known("free")
+
+        new, actions = self.plan({A: free}, {}, booted=STARTED + 5)
+
+        self.assertEqual(new, {A: free}, "it stays the free session")
+        self.assertEqual(actions, [("resume", A)])
+
+    def test_a_free_session_that_ended_while_the_mac_ran_is_still_discarded(self):
+        free = known("free")
+
+        new, actions = self.plan({A: free}, {}, booted=STARTED - 5)
+
+        self.assertEqual(new, {})
+        self.assertEqual(actions, [("discard", free), ("create",)])
+
+    def test_a_free_session_the_app_archived_before_the_shutdown_is_discarded(self):
+        free = known("free")
+
+        new, actions = self.plan({A: free}, {}, {A: summary(ended_at=STARTED + 2)}, booted=STARTED + 5)
+
+        self.assertEqual(new, {})
+        self.assertEqual(actions, [("discard", free), ("create",)])
+
+    def test_with_ready_sessions_off_a_free_session_is_not_resumed_after_the_shutdown(self):
+        free = known("free")
+
+        self.assertEqual(self.plan({A: free}, {}, ready=False, booted=STARTED + 5), ({}, [("discard", free)]))
+
+    def test_a_session_in_use_when_the_mac_shut_down_is_resumed_and_not_tidied(self):
+        used = known("used", prompt="Fix the header", shown=True)
+
+        new, actions = self.plan({A: used, B: known("free")}, {B: 302}, booted=STARTED + 5)
+
+        self.assertEqual(new[A], used, "still in use; its tab opens once it runs again")
+        self.assertEqual(actions, [("resume", A)])
+
+    def test_a_session_in_use_the_app_archived_before_the_shutdown_is_not_resumed(self):
+        sessions = {A: known("used", prompt="Fix the header"), B: known("free")}
+
+        new, actions = self.plan(sessions, {B: 302}, {A: summary(ended_at=STARTED + 2)}, booted=STARTED + 5)
+
+        self.assertEqual(new[A]["state"], "archived")
+        self.assertEqual(actions, [("tidy", A)])
+
+    def test_a_closed_session_stays_closed_after_the_shutdown(self):
+        sessions = {A: known("closed", tidied=True), B: known("free")}
+
+        new, actions = self.plan(sessions, {B: 302}, booted=STARTED + 5)
+
+        self.assertEqual(new[A]["state"], "closed")
+        self.assertEqual(actions, [])
 
     def test_forgets_a_closed_session_after_thirty_days(self):
         sessions = {A: known("archived", tidied=True), B: known("free")}

@@ -28,11 +28,18 @@ One free session always waits, in its own worktree, named `<prefix>-...` in the 
 waits hidden: it runs in a detached session of the tool's own tmux server, so no tab stays
 open for it. The user starts work by writing in it from the app; it then counts as used, a
 tab opens attached to it, and another free one is prepared. Closing that tab ends the
-session, as it would without tmux. Archiving a session in the app ends its process, which
-closes its tab. Unarchiving it in the app reaches nothing on the Mac, so a session comes
-back with `reopen`, which a session runs when the user asks it to; a reopened session runs
-in its tab directly, without tmux, and in a project without tabs it runs hidden, in tmux,
-as a ready session does.
+session, as it would without tmux, and Claude Code then archives it in the app. Archiving a
+session in the app ends its process, which closes its tab. Unarchiving it in the app
+reaches nothing on the Mac, so a session comes back with `reopen`, which a session runs
+when the user asks it to; a reopened session runs in its tab directly, without tmux, and in
+a project without tabs it runs hidden, in tmux, as a ready session does.
+
+A shutdown ends every session without a word to the app, which keeps them listed, offline.
+The first pass after the Mac starts again resumes, hidden, the free session and each
+session in use that ended that way, so they come back online as the same sessions: no
+other free session is prepared, and a session in use gets its tab as before. One that does
+not start again is dropped (free) or counts as closed (in use), as if the Mac had not
+restarted.
 
 A new worktree gets the files the repository's `.worktreeinclude` lists, as Claude Code's
 own worktrees do, before its session starts; a file that cannot be copied is logged.
@@ -179,17 +186,23 @@ def summarize(entries):
     return summary
 
 
-def plan(sessions, live, summaries, create, now, tabs=True, ready=True):
+def plan(sessions, live, summaries, create, now, tabs=True, ready=True, booted=0.0):
     """Decide what to do with the known sessions: (the new records, the actions).
 
     Actions: ("stop", id) ends the process of a session the app archived, ("tidy", id)
     cleans up after a session that ended, ("discard", record) drops a free session
     nobody used, ("create",) prepares a free session, ("show", id) opens the tab of a
-    hidden session that is now in use, asked only while tabs can open.
+    hidden session that is now in use, asked only while tabs can open, ("resume", id)
+    starts again a session that ended when the Mac shut down.
 
     `ready` is whether a free session is kept waiting. When it is not, none is prepared
     and ("release", id) ends the one that still waits; once it ended it is discarded like
     any other. A session in use is followed to its end either way.
+
+    `booted` is when the Mac last started, 0 when it is not known. A free session or one in
+    use that started before it, no longer runs and was not archived by the app ended with
+    the shutdown: it is resumed, and keeps its record, instead of being discarded or
+    closed. Closing its tab or archiving it while the Mac ran ends it for good, as before.
     """
     new = {}
     actions = []
@@ -217,6 +230,8 @@ def plan(sessions, live, summaries, create, now, tabs=True, ready=True):
                     state = "archived"
             if state == "used" and tabs and not record.get("shown", True):
                 actions.append(("show", session))
+        elif record["started"] < booted and not archived and (state == "used" or (state == "free" and ready)):
+            actions.append(("resume", session))
         elif state == "free":
             actions.append(("discard", record))
             continue
@@ -638,10 +653,16 @@ def reconcile(project, mac):
         return  # the feature is off and holds nothing
     with store.locked():
         state = load_state(store)
+        booted = None  # read once, and only when a session that should run does not
         for _ in range(4):  # an action changes what the next pass sees
             before = json.dumps(state, sort_keys=True)
             ps_text = mac.processes()
             live = running(ps_text)
+            if booted is None and any(
+                record["state"] in ("free", "used") and session not in live
+                for session, record in state["sessions"].items()
+            ):
+                booted = mac.booted()
             summaries = {}
             for session, record in state["sessions"].items():
                 if session in live or not record["tidied"]:
@@ -654,7 +675,7 @@ def reconcile(project, mac):
             # A project without tabs does not even look for it.
             may_show = tabs and terminal_runs(ps_text, mac)
             state["sessions"], actions = plan(
-                state["sessions"], live, summaries, may_create, mac.clock(), may_show, ready
+                state["sessions"], live, summaries, may_create, mac.clock(), may_show, ready, booted or 0.0
             )
             for action in actions:
                 if action[0] == "stop":
@@ -669,6 +690,8 @@ def reconcile(project, mac):
                     create(project, state, mac)
                 elif action[0] == "show":
                     show(project, action[1], state["sessions"][action[1]], mac)
+                elif action[0] == "resume":
+                    resume_after_restart(project, action[1], state, mac)
             if json.dumps(state, sort_keys=True) != before:
                 save_state(store, state)
             if not actions:
@@ -790,32 +813,62 @@ def retry(project, mac, out, within):
     return False
 
 
-def reopen_hidden(project, session, record, mac, out):
-    """Resume a closed session with no tab, in tmux, as a ready session starts; True when
-    it runs. The record then says it is in use and hidden; saving it is the caller's."""
+def resume_hidden(project, session, record, mac):
+    """Start a known conversation again in tmux, hidden, as a ready session starts: what went
+    wrong, or "" once it runs. The record then says it runs hidden, with no tab yet; its
+    state and saving it are the caller's. When it does not start, nothing is left running
+    and its worktree is tidied again."""
     # Found and written before anything is made, as for a new session.
     tmux, claude, porchlight = mac.tmux, mac.claude, mac.porchlight
     settings = mac.settings(project)
     session_settings.stage(project, settings)
     name = names.tmux_session(project, session)
     if not add_worktree(project, record, session, mac):
-        out("Could not prepare the worktree %s. Nothing was reopened." % record["worktree"])
-        return False
+        return "Could not prepare the worktree %s." % record["worktree"]
     words = hidden_start(project, session, record["worktree"], tmux, claude, settings, porchlight, resume=True)
     if not start_hidden(project, session, words, mac):
         tmux.kill_session(name)
         tidy(project, record, mac)  # the worktree goes back to how a closed session leaves it
-        out("The session did not start in tmux. Nothing was reopened.")
-        return False
-    record.update(state="used", started=mac.clock(), changed=mac.clock(), tidied=False, shown=False, tmux=name)
+        return "The session did not start in tmux."
+    record.update(started=mac.clock(), changed=mac.clock(), tidied=False, shown=False, tmux=name)
     record.pop("show_failures", None)
+    return ""
+
+
+def resume_after_restart(project, session, state, mac):
+    """Start again a session that ended when the Mac shut down, hidden: back online in the
+    app as the same session, and, in use, given its tab by the next pass. One that does
+    not start ends as it would have: a free one is dropped, so that another is prepared,
+    and one in use counts as closed, for `reopen`."""
+    record = state["sessions"][session]
+    named = names.short(session) if record["state"] == "free" else "%s (%s)" % (names.short(session), label(record, session))
+    why = resume_hidden(project, session, record, mac)
+    if not why:
+        mac.log(project, "resumed %s after the Mac started again" % named)
+        return
+    mac.log(project, "could not resume %s after the Mac started again: %s" % (named, why))
+    if record["state"] == "free":
+        del state["sessions"][session]
+    else:
+        record.update(state="closed", changed=mac.clock(), tidied=True)
+
+
+def reopen_hidden(project, session, record, mac, out):
+    """Resume a closed session with no tab, in tmux, as a ready session starts; True when
+    it runs. The record then says it is in use and hidden; saving it is the caller's."""
+    why = resume_hidden(project, session, record, mac)
+    if why:
+        out(why + " Nothing was reopened.")
+        return False
+    name = record["tmux"]
+    record["state"] = "used"
     mac.log(project, "reopened %s (%s), hidden" % (names.short(session), label(record, session)))
     out(
         'Reopened "%s" (project %s), hidden: this project opens no tabs. It comes back online in the '
         "Claude app, as the same session, within a few seconds. To see it on the Mac, run:"
         % (label(record, session), project.name)
     )
-    out("    " + tmux.attach(name))
+    out("    " + mac.tmux.attach(name))
     return True
 
 

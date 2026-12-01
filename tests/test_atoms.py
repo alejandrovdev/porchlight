@@ -48,6 +48,13 @@ class Processes(unittest.TestCase):
         failing = standins.Runner(lambda words: standins.result(returncode=1, stdout="half an answer"))
         self.assertIsNone(processes.output(["/tools/claude", "--help"], run=failing))
 
+    def test_reads_when_the_mac_started_from_what_sysctl_prints_and_nothing_when_it_cannot_tell(self):
+        said = "{ sec = 1796144224, usec = 935584 } Tue Dec  1 10:57:04 2026\n"
+
+        self.assertEqual(processes.boot_time(said), 1796144224.0)
+        self.assertEqual(processes.boot_time(None), 0.0, "sysctl could not be run")
+        self.assertEqual(processes.boot_time("kern.boottime: unknown"), 0.0)
+
     def test_reads_what_a_failing_command_prints_when_any_exit_is_asked_for(self):
         failing = standins.Runner(lambda words: standins.result(returncode=1, stdout='{"loggedIn": false}'))
 

@@ -24,6 +24,7 @@ mobile app. On its own it leaves four gaps when the phone is the only thing in y
 | A session the app creates through the Remote Control server has no window. On the Mac there is nothing to look at or type in. | A session you use gets a terminal tab, and a session the server started gets a read-only tab that follows it. |
 | Archiving a session in the app does not end it on the Mac. Processes, tabs and worktrees pile up. | Archiving closes the tab, ends the session and removes its worktree when nothing in it would be lost. |
 | Unarchiving in the app does not bring a session back online. | You ask for it by name from the phone and it comes back in a new tab. |
+| A restart of the Mac leaves its sessions offline in the app. | After a restart, the ready session and the sessions in use come back online as the same sessions, with their tabs. |
 
 It serves one project or several, and each one runs only the features you turn on.
 

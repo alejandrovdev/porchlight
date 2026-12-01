@@ -1343,5 +1343,110 @@ class Retry(OnTheMac):
         self.assertFalse(self.mac.store(self.project, ready_sessions.STATE).path.exists())
 
 
+class AfterTheMacRestarts(OnTheMac):
+    """The Mac shut down while porchlight's sessions ran: they died with it, unarchived,
+    and the first pass after it starts again brings them back as the same sessions."""
+
+    BOOT = "/usr/sbin/sysctl -n kern.boottime"
+
+    def setUp(self):
+        super().setUp()
+        self.booted = self.mac.now - 60
+        self.mac.outputs[self.BOOT] = "{ sec = %d, usec = 935584 } Tue Dec  1 10:57:04 2026\n" % self.booted
+        self.git(symbolic_ref=standins.result(stdout="origin/trunk\n"), rev_parse=standins.result(returncode=1))
+        self.worktree()
+
+    def before_the_shutdown(self, state="free", session=A, **extra):
+        earlier = self.booted - 3600
+        return self.record(state, session, started=earlier, changed=earlier, tmux="", **extra)
+
+    def claude_comes_back(self, resumes=True, pid=601):
+        """Claude Code shows up in the process list once tmux starts it: a resumed session
+        only when `resumes`, a new one always. Its tab attaches at once."""
+
+        def answer(words):
+            if "list-clients" in words:
+                return standins.result(stdout="4242\n")
+            if "new-session" in words:
+                found = re.search(r"--(resume|session-id) (\S+)", words[-1])
+                if found.group(1) == "session-id" or resumes:
+                    self.mac.ps += f"{pid + len(self.mac.ps.splitlines())} claude --{found.group(1)} {found.group(2)} --remote-control\n"
+            return None
+
+        self.mac.tmux_runner.answers = answer
+
+    def test_the_free_session_comes_back_as_the_same_session_and_no_other_is_prepared(self):
+        self.save({A: self.before_the_shutdown("free", shown=False)})
+        self.claude_comes_back()
+
+        ready_sessions.reconcile(self.project, self.mac)
+
+        (started,) = self.mac.tmux_runner.having("new-session")
+        self.assertIn(f" --resume {A} ", started[-1], "the same conversation")
+        self.assertIn("--remote-control", started[-1])
+        self.assertEqual(started[started.index("-c") + 1], str(self.worktree(make=False)), "in its own worktree")
+        sessions = self.saved()["sessions"]
+        self.assertEqual(list(sessions), [A], "no other free session is prepared")
+        record = sessions[A]
+        self.assertEqual((record["state"], record["shown"], record["tmux"]), ("free", False, "shop-aaaaaaaa"))
+        self.assertGreater(record["started"], self.booted)
+        self.assertEqual(self.mac.git_runner.having("worktree", "add"), [], "its worktree is still there")
+        self.assertEqual(self.terminal.tabs, [], "a free session waits hidden")
+        self.assertIn("resumed aaaaaaaa after the Mac started again", self.mac.log_text(self.project))
+
+    def test_a_free_session_that_cannot_be_resumed_is_discarded_and_another_is_prepared(self):
+        self.save({A: self.before_the_shutdown("free", shown=False)})
+        self.claude_comes_back(resumes=False)
+
+        ready_sessions.reconcile(self.project, self.mac)
+
+        sessions = self.saved()["sessions"]
+        self.assertNotIn(A, sessions)
+        self.assertEqual([record["state"] for record in sessions.values()], ["free"], "a new one is prepared")
+        self.assertIn("could not resume aaaaaaaa after the Mac started again", self.mac.log_text(self.project))
+
+    def test_a_session_in_use_comes_back_and_its_tab_opens(self):
+        used = self.before_the_shutdown("used", prompt="Fix the header", shown=True)
+        free = self.record("free", B, shown=False, tmux="shop-bbbbbbbb")
+        self.save({A: used, B: free})
+        self.mac.ps = f"302 claude --session-id {B} --remote-control\n"
+        self.claude_comes_back()
+
+        ready_sessions.reconcile(self.project, self.mac)
+
+        (started,) = self.mac.tmux_runner.having("new-session")
+        self.assertIn(f" --resume {A} ", started[-1])
+        (tab,) = self.terminal.tabs
+        self.assertEqual(tab.command, "exec /tools/tmux -L porchlight-test -u attach-session -t '=shop-aaaaaaaa'")
+        self.assertEqual(tab.title, "Shop · Fix the header")
+        record = self.saved()["sessions"][A]
+        self.assertEqual((record["state"], record["shown"], record["tidied"]), ("used", True, False))
+        self.assertIn("resumed aaaaaaaa (Fix the header) after the Mac started again", self.mac.log_text(self.project))
+        self.assertEqual(self.mac.terminated, [], "the free session is left as it is")
+
+    def test_a_session_in_use_that_cannot_be_resumed_counts_as_closed_and_can_be_reopened(self):
+        used = self.before_the_shutdown("used", prompt="Fix the header", shown=True)
+        self.save({A: used, B: self.record("free", B, shown=False)})
+        self.mac.ps = f"302 claude --session-id {B} --remote-control\n"
+        self.claude_comes_back(resumes=False)
+
+        ready_sessions.reconcile(self.project, self.mac)
+
+        record = self.saved()["sessions"][A]
+        self.assertEqual((record["state"], record["tidied"]), ("closed", True))
+        self.assertEqual(self.terminal.tabs, [])
+        self.assertIn("could not resume aaaaaaaa (Fix the header)", self.mac.log_text(self.project))
+        self.assertEqual(ready_sessions.match(self.saved()["sessions"], "header"), [A], "reopen still finds it")
+
+    def test_the_boot_time_is_read_only_when_a_session_is_not_running(self):
+        self.save({A: self.record("free", shown=False)})
+        self.mac.ps = f"301 claude --session-id {A} --remote-control\n"
+
+        ready_sessions.reconcile(self.project, self.mac)
+
+        self.assertNotIn(self.BOOT.split(), self.mac.asked)
+        self.assertEqual(self.mac.tmux_runner.having("new-session"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

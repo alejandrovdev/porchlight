@@ -1,11 +1,14 @@
-"""The processes of the Mac: the list, its lines, one process's command, ending one, and
-what a command prints."""
+"""The processes of the Mac: the list, its lines, one process's command, ending one, what a
+command prints, and when the Mac started."""
 
 import os
+import re
 import signal
 import subprocess
 
 PS = "/bin/ps"
+# What tells when the Mac started: sysctl prints "{ sec = 1796144224, usec = 935584 } Tue Dec ...".
+BOOT_TIME = ["/usr/sbin/sysctl", "-n", "kern.boottime"]
 
 
 def listing(run=subprocess.run):
@@ -19,6 +22,13 @@ def rows(ps_text):
         parts = line.split()
         if len(parts) >= 2 and parts[0].isdigit():
             yield int(parts[0]), parts[1], parts[2:]
+
+
+def boot_time(said):
+    """When the Mac started, in seconds since the epoch, from what `BOOT_TIME` prints; 0.0
+    when it cannot be told."""
+    found = re.search(r"\bsec = (\d+)", said or "")
+    return float(found.group(1)) if found else 0.0
 
 
 def command_of(pid, run=subprocess.run):

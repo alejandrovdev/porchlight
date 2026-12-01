@@ -9,6 +9,15 @@ major version is 0, a minor release may change commands or the configuration fil
 
 - How to upgrade porchlight with Homebrew without stopping the sessions, in
   [Setting up porchlight](docs/setup.md#upgrade).
+- After the Mac restarts, the sessions that were in use come back online in the app as the
+  same sessions, and their tabs open again.
+
+### Fixed
+
+- A restart of the Mac no longer leaves the ready session offline in the app with a new one
+  beside it: the ready session comes back as the same session.
+- The troubleshooting guide says what Claude Code does now: closing a session's tab
+  archives it in the app; only a shutdown leaves it offline.
 
 ### Changed
 

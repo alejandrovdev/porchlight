@@ -120,6 +120,10 @@ class Mac:
     def clock(self):
         return time.time()
 
+    def booted(self):
+        """When the Mac last started, on the clock's scale; 0.0 when it cannot be told."""
+        return processes.boot_time(self.output(processes.BOOT_TIME))
+
     def sleep(self, seconds):
         time.sleep(seconds)
 

@@ -105,10 +105,21 @@ An agent that is not loaded comes back with `porchlight start`; one that has no 
   `tab closed by the user`. A view tab you closed is not opened again; open the view
   yourself with `porchlight view <project> <session>`.
 
-## A closed tab leaves the session listed in the app
+## A session stays listed in the app, offline
 
-- Closing a session's tab ends the session on the Mac, but the app keeps it listed until you
-  archive it there: porchlight cannot archive a session from the Mac.
+- Claude Code archives a session in the app when its process ends while the Mac runs:
+  closing its tab, `/exit` or Ctrl+C (checked with Claude Code 2.1.330). A shutdown is the
+  exception: the sessions end without a word to the app, which keeps them listed, offline.
+- After the Mac starts again, the service's first pass resumes the ready session and each
+  session that was in use, as the same sessions: they come back online, and a session in
+  use gets its tab again. The log says `resumed ... after the Mac started again`. One that
+  does not start again is logged (`could not resume ...`): the ready session is replaced by
+  a new one, and a session in use counts as closed, for `reopen`. Offline sessions that
+  earlier versions left behind are not known to porchlight any more: archive them in the app.
+- A session you open yourself in a terminal is in the app only with Remote Control on:
+  `claude --remote-control`, or Claude Code's `remoteControlAtStartup` setting ("Enable
+  Remote Control for all sessions" in `/config`). Closing it archives it in the app too.
+  porchlight never changes Claude Code's settings.
 - Unarchiving a session in the app reaches nothing on the Mac. To bring it back, ask a ready
   session to reopen it by name (the `reopen` feature), or run `porchlight reopen <name>` on
   the Mac.
