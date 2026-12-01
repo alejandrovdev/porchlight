@@ -87,6 +87,23 @@ class LiveSessions(unittest.TestCase):
 
         self.assertEqual(view_tabs.views(ps), {LIVE, OTHER})
 
+    def test_finds_a_view_the_command_homebrew_installs_runs(self):
+        # Homebrew's `porchlight` is a script that runs Python with a program that loads the
+        # tool from its keg: ps shows the program's words, then the keg's folder.
+        program = (
+            "-I -c import sys; sys.path.insert(0, sys.argv.pop(1)); from porchlight.cli import main; "
+            "sys.exit(main(sys.argv[1:]))"
+        )
+        python = "/opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/Resources/Python.app/Contents/MacOS/Python"
+        ps = (
+            f"201 {python} {program} /opt/homebrew/Cellar/porchlight/1.1.0/libexec view shop {LIVE}\n"
+            f"202 /opt/homebrew/opt/python@3.15/bin/python3.15 {program} /opt/homebrew/Cellar/porchlight/1.1.0/libexec view blog {OTHER}\n"
+            f"203 {python} -c import another /srv/elsewhere view blog {OTHER}2\n"
+            f"204 {python} {program} /opt/homebrew/Cellar/porchlight/1.1.0/libexec status shop {LIVE}2\n"
+        )
+
+        self.assertEqual(view_tabs.views(ps), {LIVE, OTHER})
+
 
 class Transcript(unittest.TestCase):
     def test_picks_the_server_session_and_not_a_run_it_started_in_its_worktree(self):

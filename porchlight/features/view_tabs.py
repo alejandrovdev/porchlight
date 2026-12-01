@@ -28,17 +28,28 @@ MAX_ATTEMPTS = 3
 
 def runs_the_tool(words, index):
     """Whether the word at `index` of a process's command is the tool being run: its
-    installed command, by its path, or its module after an interpreter's `-m` (and the
-    interpreter's own options, such as `-P`)."""
+    installed command, by its path, its module after an interpreter's `-m` (and the
+    interpreter's own options, such as `-P`), or the folder a `-c` program loads it from."""
     word = words[index]
     if "/" in word:
-        return Path(word).name == names.TOOL
+        return Path(word).name == names.TOOL or loads_the_tool(words, index)
     if word != names.TOOL or index < 2 or words[index - 1] != "-m":
         return False
     before = index - 2
     while before > 0 and words[before].startswith("-"):
         before -= 1
     return Path(words[before]).name.lower().startswith("python")
+
+
+def loads_the_tool(words, index):
+    """Whether the word at `index` is the folder that a Python `-c` program before it loads
+    the tool from, as the command Homebrew installs runs it: `python -I -c '... from
+    porchlight.cli import main ...' <folder> view ...`. ps splits the program at its spaces."""
+    if "-c" not in words[1:index]:
+        return False
+    start = index - 1 - words[index - 1 :: -1].index("-c")
+    program = " ".join(words[start + 1 : index])
+    return Path(words[0]).name.lower().startswith("python") and "from %s.cli import" % names.TOOL in program
 
 
 def views(ps_text):
