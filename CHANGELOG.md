@@ -5,6 +5,8 @@ major version is 0, a minor release may change commands or the configuration fil
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-01
+
 ### Fixed
 
 - The sessions a project's Remote Control server started did not get the `PATH` your
@@ -151,7 +153,8 @@ and close with the phone's sessions, closed sessions reopened by name, the Remot
 server's sessions followed and listed in `/resume`, keep-awake, and `setup`, `init`,
 `deinit`, `apply`, `status`, `doctor`, `reopen`, `view`, `start`, `stop` and `uninstall`.
 
-[Unreleased]: https://github.com/alejandrovdev/porchlight/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/alejandrovdev/porchlight/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/alejandrovdev/porchlight/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/alejandrovdev/porchlight/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/alejandrovdev/porchlight/compare/v0.1.5...v1.0.0
 [0.1.5]: https://github.com/alejandrovdev/porchlight/compare/v0.1.4...v0.1.5
