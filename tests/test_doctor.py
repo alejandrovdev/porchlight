@@ -70,6 +70,7 @@ class Scratch(unittest.TestCase):
         self.mac.outputs[" ".join(SIGN_IN)] = SIGNED_IN
         self.mac.outputs[" ".join(VERSION)] = "2.1.327 (Claude Code)\n"  # as Claude Code prints it
         self.repositories = True
+        self.commits = True  # whether the repositories have a commit
         self.default_branch = "origin/trunk"
         self.origin = True
         self.printed = []
@@ -80,6 +81,8 @@ class Scratch(unittest.TestCase):
     def git(self, words):
         if "--is-inside-work-tree" in words:
             return standins.result(stdout="true\n") if self.repositories else standins.result(returncode=128)
+        if "show-ref" in words:
+            return standins.result(0 if self.commits else 1) if self.repositories else standins.result(128)
         if "symbolic-ref" in words:
             return standins.result(stdout=self.default_branch + "\n") if self.default_branch else standins.result(1)
         if "get-url" in words and not self.origin:
@@ -141,27 +144,57 @@ class Checks(Scratch):
         self.assertNotIn("git repository", [what for _, what, _ in checks])
         self.assertEqual(self.mac.git_runner.calls, [], "git is not asked about a folder that is not there")
 
-    def test_a_folder_that_is_no_git_repository_is_a_problem(self):
+    def test_a_folder_that_is_no_git_repository_runs_its_sessions_in_itself_and_needs_no_git(self):
         self.repositories = False
+        shop = self.project()
+
+        self.assertEqual(
+            self.checks(shop),
+            [
+                ("ok", "folder %s" % shop.directory, ""),
+                ("ok", "Claude Code (claude) at /tools/claude", ""),
+                ("ok", "tmux at /tools/tmux", ""),
+                ("ok", "Stand-in, the terminal its tabs open in", ""),
+                ("ok", "no worktrees", "it is not a git repository, so its sessions run in the folder itself and share it"),
+                ("ok", 'permission mode "plan"', ""),
+            ],
+        )
+
+    def test_a_repository_with_no_commit_yet_runs_its_sessions_in_its_folder_too(self):
+        self.commits = False
         shop = self.project()
 
         checks = self.checks(shop)
 
         self.assertIn(
-            ("problem", "git repository", "%s is not one: run `git init` in it, or correct `path`" % shop.directory),
+            ("ok", "no worktrees", "its git repository has no commit yet, so its sessions run in the folder itself and share it"),
             checks,
         )
-        self.assertFalse([what for _, what, _ in checks if what.startswith("base branch")], "and it has no branch")
+        self.assertFalse([what for _, what, _ in checks if what.startswith(("git", "base branch"))], checks)
+        self.assertFalse([check for check in checks if check[0] != "ok"], checks)
+
+    def test_without_git_a_folder_with_no_git_entry_in_it_or_above_needs_none(self):
+        del self.mac.found["git"]
+        shop = self.project()
+
+        checks = self.checks(shop)
+
+        self.assertNotIn("git", [what for _, what, _ in checks])
+        self.assertIn(("ok", "no worktrees", "it is not a git repository, so its sessions run in the folder itself and share it"), checks)
+        self.assertEqual(self.mac.git_runner.calls, [], "git is not run")
 
     def test_names_the_command_that_installs_a_missing_tool(self):
         del self.mac.found["tmux"]
         del self.mac.found["git"]
+        shop = self.project()
+        (shop.directory / ".git").mkdir()  # a repository: git is needed to work in it
 
-        checks = self.checks(self.project())
+        checks = self.checks(shop)
 
         self.assertIn(("missing", "tmux", "install it with: brew install tmux"), checks)
         self.assertIn(("missing", "git", "install it with: brew install git"), checks)
         self.assertNotIn("git repository", [what for _, what, _ in checks], "without git nothing is asked of it")
+        self.assertNotIn("no worktrees", [what for _, what, _ in checks])
 
     def test_names_the_homebrew_cask_of_claude_code_and_says_to_sign_in(self):
         del self.mac.found["claude"]

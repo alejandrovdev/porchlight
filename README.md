@@ -37,7 +37,9 @@ It serves one project or several, and each one runs only the features you turn o
   (on Team and Enterprise an owner turns it on first). When it is missing, `setup` can
   install it with Homebrew; you sign in by running `claude` once.
 - The Claude mobile app, signed in to the same account.
-- git: the one in Apple's Command Line Tools or Homebrew's.
+- git, for a project that is a git repository: the one in Apple's Command Line Tools or
+  Homebrew's. A folder that is not one, or a repository with no commit yet, works without
+  it: its sessions run in the folder itself, without worktrees.
 - tmux and Python 3.11 or later: the Homebrew formula installs both.
 - For the features that open tabs (`tabs` and `live-view`): [Warp](https://www.warp.dev), or
   Terminal, the app macOS comes with.
@@ -71,8 +73,8 @@ release, follow [Upgrade](docs/setup.md#upgrade): the service needs a restart.
 
 2. Link a project. Claude Code asks once per folder whether you trust it, and a ready
    session cannot answer that from the phone: if you have never run `claude` in this
-   repository, do it once and choose "Yes, I trust this folder". Then, in its folder (a git
-   repository), run `init`:
+   folder, do it once and choose "Yes, I trust this folder". Then, in its folder (a git
+   repository, or any folder), run `init`:
 
    ```sh
    cd ~/Projects/shop
@@ -114,8 +116,8 @@ With the `server` feature on, you can also create new sessions on this Mac from 
 
 | Feature | What you get | Needs |
 | --- | --- | --- |
-| `server` | The app creates sessions on the Mac, each in its own worktree | Claude Code, git |
-| `ready-session` | A session with Claude Code's interface is always ready to write in | Claude Code, git, tmux |
+| `server` | The app creates sessions on the Mac, each in its own worktree | Claude Code, git (in a repository) |
+| `ready-session` | A session with Claude Code's interface is always ready to write in | Claude Code, git (in a repository), tmux |
 | `tabs` | A terminal tab opens when a session is used and closes when it is archived | `ready-session`, a supported terminal |
 | `live-view` | A read-only tab follows a session the server started | `server`, `tabs` |
 | `reopen` | A closed session comes back by name, asked from the phone | `ready-session` |
@@ -123,6 +125,11 @@ With the `server` feature on, you can also create new sessions on this Mac from 
 | `keep-awake` | The Mac stays awake while porchlight runs, on AC power and on battery | nothing |
 
 The presets are `minimal` (`server`) and `recommended` (all seven).
+
+A session gets its own worktree only in a git repository with at least one commit. In any
+other folder (not a repository, or a repository made with `git init` and nothing committed)
+each session runs in the folder itself, and the sessions share it: see
+[Features](docs/features.md#a-folder-without-worktrees).
 
 [Features](docs/features.md) says what each one does in detail.
 

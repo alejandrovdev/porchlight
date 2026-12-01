@@ -24,7 +24,8 @@ terminal tab shows.
     left_behind(name, mac)       a project the configuration no longer has, whose free
                                  session `let_go` ends
 
-One free session always waits, in its own worktree, named `<prefix>-...` in the app. It
+One free session always waits, in its own worktree (see below for a folder without one),
+named `<prefix>-...` in the app. It
 waits hidden: it runs in a detached session of the tool's own tmux server, so no tab stays
 open for it. The user starts work by writing in it from the app; it then counts as used, a
 tab opens attached to it, and another free one is prepared. Closing that tab ends the
@@ -44,10 +45,17 @@ restarted.
 A new worktree gets the files the repository's `.worktreeinclude` lists, as Claude Code's
 own worktrees do, before its session starts; a file that cannot be copied is logged.
 
+A project whose folder is not a git repository with a commit (none, or `git init` alone;
+`uses_worktrees`) gets no worktrees: each session runs in the folder itself, with no
+branch, and the sessions share it. Its record names the folder as its worktree, so its
+transcripts are found and its tab opens there; nothing is made for it, and nothing is
+tidied after it.
+
 Only sessions in this project's own state are ever stopped or tidied; a session someone
 started by hand is never touched. A worktree is removed only when it is clean, its HEAD is
 on the base branch and each file `.worktreeinclude` lists in it is the repository's own,
-unchanged; otherwise it is unlocked and left.
+unchanged; otherwise it is unlocked and left. Only a folder right inside the repository's
+`.claude/worktrees` is ever removed: never the project's own folder.
 
 Text a session brings (its first prompt, its title, its session in the app) is kept
 printable (`text.one_line`), and so is what is printed or logged of it: a control character
@@ -78,6 +86,7 @@ not, and the service logs it once for that session. A pane that cannot be read i
 import calendar
 import dataclasses
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -374,6 +383,23 @@ def transcript(session, record, mac):
     return transcripts.folder(mac.transcripts, record["worktree"]) / (session + ".jsonl")
 
 
+def uses_worktrees(folder, mac):
+    """Whether sessions started in a folder, a project's, get worktrees of their own: the
+    folder is in a git repository with a commit (`worktrees.uses_worktrees`). Git is not
+    needed to tell for a folder with no `.git` in it or above."""
+    try:
+        mac.tool("git")
+    except tools.ToolNotFound:
+        return worktrees.uses_worktrees(None, folder)
+    return worktrees.uses_worktrees(mac.git, folder)
+
+
+def in_the_folder(project, record):
+    """Whether a session runs in the project's folder itself, with no worktree: one of a
+    folder that has no git repository with a commit."""
+    return Path(os.path.realpath(record["worktree"])) == names.repository(project)
+
+
 def base_branch(project, mac):
     """Where a new worktree starts and what a finished one must be on. The project's own
     choice; else the default branch git recorded for the repository's origin; else, for a
@@ -388,11 +414,14 @@ def base_branch(project, mac):
 
 
 def add_worktree(project, record, session, mac):
-    """Make sure the session's worktree exists and is locked; True when it is there."""
+    """Make sure the session's worktree exists and is locked; True when it is there. A
+    session in the project's folder itself has none: nothing is made, git is not asked."""
     repository = names.repository(project)
     path = record["worktree"]
     branch = record["branch"]
     reason = names.lock_reason(project, session)
+    if in_the_folder(project, record):
+        return Path(path).is_dir()
     if Path(path).is_dir():
         worktrees.lock(mac.git, repository, path, reason)  # fails when it is locked already
         return True
@@ -433,7 +462,10 @@ def copy_included(project, session, path, mac):
 
 
 def tidy(project, record, mac):
-    """Remove the worktree of a session that ended when nothing in it would be lost."""
+    """Remove the worktree of a session that ended when nothing in it would be lost. A
+    session in the project's folder itself leaves nothing to tidy."""
+    if in_the_folder(project, record):
+        return
     tidied = tidy_worktree(project, record["worktree"], mac)
     if tidied is not None:
         record["branch"] = tidied[1]
@@ -458,11 +490,18 @@ def tidy_worktree(project, path, mac, log=None):
     lists in it are the repository's, unchanged. Otherwise unlock it, leave it and say why
     in the project's log, or to `log` when one is given. Its branch is deleted only when it
     was made for a ready session. (what happened, its branch):
-    "removed", "kept" or "failed"; None when the folder is not there."""
+    "removed", "kept" or "failed"; None when the folder is not there.
+
+    Only a folder right inside the repository's worktrees folder is ever looked at: the
+    project's own folder, or any other, is left as it is, git not asked, and None says so
+    once the log has why."""
     say = log or (lambda line: mac.log(project, line))
     repository = names.repository(project)
     name = Path(path).name
     if not Path(path).is_dir():
+        return None
+    if not worktrees.in_worktrees_folder(repository, path):
+        say("left %s: only a worktree in %s is ever removed" % (path, worktrees.folder(repository)))
         return None
     branch = worktrees.current_branch(mac.git, path)
     clean = worktrees.is_clean(mac.git, path)
@@ -586,19 +625,22 @@ def start_hidden(project, session, words, mac):
 
 
 def create(project, state, mac):
-    """Prepare a free session: a worktree and Claude Code running hidden in it."""
+    """Prepare a free session: a worktree and Claude Code running hidden in it; in the
+    project's folder itself when it has no git repository with a commit."""
     # Found and written before anything is made: a missing tool or a settings file that
     # cannot be written must leave no worktree behind.
     tmux, claude, porchlight = mac.tmux, mac.claude, mac.porchlight
     settings = mac.settings(project)
     session_settings.stage(project, settings)
     session = str(uuid.uuid4())
+    repository = names.repository(project)
+    own = uses_worktrees(repository, mac)
     record = {
         "state": "free",
         "started": mac.clock(),
         "changed": mac.clock(),
-        "worktree": str(worktrees.folder(names.repository(project)) / names.worktree(project, session)),
-        "branch": names.branch(project, session),
+        "worktree": str(worktrees.folder(repository) / names.worktree(project, session) if own else repository),
+        "branch": names.branch(project, session) if own else "",
         "prompt": "",
         "title": "",
         "cse": "",
@@ -720,7 +762,11 @@ def left_behind(name, mac):
     """A project the configuration no longer has, as the tool's state still knows it: a
     project without features, in the folder its free sessions were made in, which `let_go`
     takes. None when the state holds no free session of it, or when their worktrees do not
-    name one folder that is still there: nothing can be tidied in a folder that is gone."""
+    name one folder that is still there: nothing can be tidied in a folder that is gone.
+
+    A free session that ran in the project's folder itself (no worktree, so no branch) names
+    that folder: its worktree is it. Only a free session is read, and a free one never had
+    its branch cleared by a tidy, so an empty branch tells such a session."""
     known = config.Project(name, "", "", ())
     sessions = load_state(mac.store(known, STATE)).get("sessions")
     folders = set()
@@ -728,9 +774,12 @@ def left_behind(name, mac):
         if not isinstance(record, dict) or record.get("state") != "free":
             continue
         worktree = Path(str(record.get("worktree") or ""))
-        if worktree.name != names.worktree(known, session) or worktree.parent.parts[-2:] != worktrees.FOLDER:
-            return None  # not where this tool makes a worktree: it tells no folder
-        folders.add(worktree.parent.parent.parent)
+        if worktree.name == names.worktree(known, session) and worktree.parent.parts[-2:] == worktrees.FOLDER:
+            folders.add(worktree.parent.parent.parent)
+        elif record.get("branch") == "" and worktree.is_absolute():
+            folders.add(worktree)  # it ran in the folder itself
+        else:
+            return None  # not where this tool runs a session: it tells no folder
     if len(folders) != 1:
         return None
     (folder,) = folders

@@ -61,11 +61,11 @@ at most 32 characters long.
 
 | Key | Type | Required | Rules |
 | --- | --- | --- | --- |
-| `path` | text | yes | The repository's top folder, absolute or starting with `~/`; a relative path is refused, since the agents do not run from your folder. One project per folder. `init` writes the full path. |
+| `path` | text | yes | The project's folder: its git repository's top folder, or any folder (one that is not a git repository with a commit runs its sessions in itself, without worktrees: see [Features](features.md#a-folder-without-worktrees)). Absolute or starting with `~/`; a relative path is refused, since the agents do not run from your folder. One project per folder. `init` writes the full path. |
 | `permission_mode` | text | yes | One word: the mode Claude Code starts each of the project's sessions in. `doctor` checks it against the modes `claude --help` lists. |
 | `preset` | text | one of the two | `minimal` or `recommended`. |
 | `features` | list of text | one of the two | At least one feature, including the features each one builds on. |
-| `base` | text | no | The branch new worktrees start from; it cannot start with `-`. Default: see [How it works](how-it-works.md#the-life-of-a-session). |
+| `base` | text | no | The branch new worktrees start from; it cannot start with `-`. Not used in a folder without worktrees. Default: see [How it works](how-it-works.md#the-life-of-a-session). |
 | `session_prefix` | text | no | How ready sessions' names start in the app, and the start of tab titles. Letters, digits and hyphens, at most 32. Default: the project's name. No two projects share one. |
 
 Unknown keys are errors. Every command that reads the file reports each problem by its key

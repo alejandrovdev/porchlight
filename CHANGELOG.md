@@ -11,6 +11,15 @@ major version is 0, a minor release may change commands or the configuration fil
   [Setting up porchlight](docs/setup.md#upgrade).
 - After the Mac restarts, the sessions that were in use come back online in the app as the
   same sessions, and their tabs open again.
+- A project's folder no longer has to be a git repository with a commit. A folder that is
+  not a repository, or a repository made with `git init` where nothing was committed yet,
+  is linked as it is: its sessions run in the folder itself, without worktrees or branches,
+  and share it; its server starts sessions there too (`--spawn same-dir`), and nothing is
+  tidied. A folder outside any repository needs no git; one with a `.git` needs git to
+  tell, and is kept as a repository with worktrees while git fails. `doctor` says
+  `no worktrees` and why. Before,
+  `init` refused a folder outside a git repository, and a repository without a commit made
+  no session (`no worktree for ...`).
 
 ### Fixed
 

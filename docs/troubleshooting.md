@@ -17,7 +17,9 @@ uses; `ok` from there, with 2.1.327 or later recommended) and, once a project is
 configured, whether the service's login agent is loaded. Then it checks,
 for each project, only what its features need: the folder, Claude Code, git, tmux, the
 terminal, the git repository, the base branch, the permission mode and, with `server`,
-whether the server's login agent is loaded. An agent that is not loaded is fixed with
+whether the server's login agent is loaded. A folder that is not a git repository with a
+commit needs neither git nor a base branch: its line `no worktrees` says why, and that its
+sessions run in the folder itself. An agent that is not loaded is fixed with
 `porchlight start`; one whose file is missing, with `porchlight apply`. Each line is `ok`,
 `missing`, `problem` or `unknown` (what could not be found out), with what to do; the exit
 code is 1 when something is `missing` or a `problem`.
@@ -66,7 +68,8 @@ An agent that is not loaded comes back with `porchlight start`; one that has no 
 - `porchlight status` should list a `free` session with a pid. If it lists none, check that
   the project has `ready-session`, that `doctor` passes, and that the service is loaded
   (above).
-- Read the project's log. `no worktree for ...` names the git problem; with
+- Read the project's log. `no worktree for ...` names the git problem (a folder that is not
+  a git repository, or has no commit yet, gets no worktree and never logs it); with
   `no base branch is known`, set `base` for the project, or record the default branch of
   `origin` with `git remote set-head origin --auto`. After `no free session started (N in a
   row)`, porchlight waits before trying again: two minutes after the first failure, twice as
