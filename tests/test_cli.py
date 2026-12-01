@@ -526,10 +526,16 @@ class Run(CommandLine):
 
 
 class Server(CommandLine):
+    # What the server prints when its login shell fails, as the stand-in shell in `become` does.
+    NO_LOGIN = "the login shell gave no environment (it exited with status 1): started with the service's"
+
     def become(self, *words):
-        """Run `server` with what would replace this process recorded instead."""
+        """Run `server` with what would replace this process recorded instead, and a login
+        shell that fails: no real shell starts."""
+        self.shell = standins.Runner(lambda words: standins.result(1, stdout=b""))
         with mock.patch.object(os, "execve") as self.execve, mock.patch.object(os, "chdir") as self.chdir:
-            return self.run_cli("server", *words)
+            with mock.patch("subprocess.run", self.shell):
+                return self.run_cli("server", *words)
 
     def test_installs_the_settings_that_waited_and_becomes_the_projects_server(self):
         (shop,) = self.configure(shop=("server",))
@@ -560,7 +566,7 @@ class Server(CommandLine):
         self.assertEqual(
             self.printed,
             ['The configuration gives "shop" the permission mode "plan"; its agent was written for "acceptEdits". '
-             "Running in \"plan\". To bring the agent up to date: porchlight apply --servers"],
+             "Running in \"plan\". To bring the agent up to date: porchlight apply --servers", self.NO_LOGIN],
         )
 
     def test_started_from_an_agent_written_for_an_older_mode_installs_the_configurations(self):
@@ -581,7 +587,7 @@ class Server(CommandLine):
 
         self.assertEqual(self.become("shop", "--permission-mode", "plan"), 0)
 
-        self.assertEqual(self.printed, [])
+        self.assertEqual(self.printed, [self.NO_LOGIN])
 
     def test_without_a_permission_mode_runs_in_the_projects(self):
         (shop,) = self.configure(shop=("server",))

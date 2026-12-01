@@ -2,7 +2,7 @@
 archive sessions on the Mac. In a git repository with a commit each session gets its own
 worktree; in any other folder (none, or `git init` alone) the server starts its sessions in
 the folder itself, and there is no worktree to tidy. Each runs with the user's own Claude
-Code configuration.
+Code configuration and the environment of the user's login shell, as a ready session does.
 
     run(project, mac)              become the server (what a background service runs)
     tidy_worktrees(project, mac)   remove the worktrees of its sessions that ended, when
@@ -16,6 +16,11 @@ archived: `view_tabs` shows each in a read-only tab and `resume_list` keeps a co
 Never run two servers for the same repository at once: whatever starts `run` keeps it to
 one. And never change the settings file while the server runs (see `session_settings`):
 a change waits and `run` installs it the next time the server starts.
+
+The server starts with the environment the user's login shell builds (`shell`), as a ready
+session runs in one, so its sessions find what `.zshrc` puts in PATH (a Node version
+manager's `node`, `~/.local/bin`). When the shell gives none it starts with the service's,
+as before; the server's log says which.
 
 Keeping the Mac awake is not the server's: see `keep_awake`.
 
@@ -43,10 +48,11 @@ only when its worktree is removed. Any other branch is never touched.
 import functools
 import os
 import re
+import subprocess
 from pathlib import Path
 
 from .. import names, session_settings
-from ..atoms import processes, tools, transcripts, worktrees
+from ..atoms import processes, shell, tools, transcripts, worktrees
 from . import live_view, ready_sessions
 
 WORKTREES = "server-worktrees"  # the state: each worktree checked, and how it looked then
@@ -75,15 +81,36 @@ def command(project, claude, settings, spawn=WORKTREE):
 
 
 def environment(environ):
-    """The environment of the server and its sessions. A background service starts with
-    a minimal PATH: Homebrew's folders come first, then whatever was there."""
+    """The environment of the server and its sessions when the login shell gives none. A
+    background service starts with a minimal PATH: Homebrew's folders come first, then
+    whatever was there."""
     return dict(environ, PATH=tools.search_path(environ.get("PATH", "")))
+
+
+def with_homebrew(path):
+    """A login shell's PATH in its own order, then Homebrew's and the system's folders it lacks."""
+    folders = [folder for folder in path.split(":") if folder]
+    return ":".join(folders + [folder for folder in tools.search_path().split(":") if folder not in folders])
+
+
+def starting_environment(environ, run):
+    """The environment the server starts with: the login shell's, asked with the service's
+    PATH, as a ready session gets it; the service's when the shell gives none. Prints which,
+    to the server's log, before this process is replaced."""
+    reasons = []
+    login = shell.login_environment(environ, tools.search_path(environ.get("PATH", "")), run=run, log=reasons.append)
+    if login is None:
+        print("the login shell gave no environment (%s): started with the service's" % reasons[-1], flush=True)
+        return environment(environ)
+    print("started with the login shell's environment", flush=True)
+    return dict(login, PATH=with_homebrew(login.get("PATH", "")))
 
 
 def run(project, mac, execute=None, chdir=None):
     """Start the server in the project's folder; this process becomes the server. Its
     sessions each get a worktree when the folder is a git repository with a commit, and
-    run in the folder itself otherwise: decided now, as the server starts."""
+    run in the folder itself otherwise: decided now, as the server starts. Its environment
+    is the login shell's (see `starting_environment`), asked in the project's folder."""
     claude = mac.claude
     settings = mac.settings(project)
     repository = names.repository(project)
@@ -92,7 +119,8 @@ def run(project, mac, execute=None, chdir=None):
     session_settings.stage(project, settings)
     session_settings.install_pending(settings)  # no server runs yet: what waited goes in now
     (chdir or os.chdir)(repository)
-    (execute or os.execve)(claude, command(project, claude, settings, spawn), environment(mac.environ))
+    started = starting_environment(mac.environ, subprocess.run)
+    (execute or os.execve)(claude, command(project, claude, settings, spawn), started)
 
 
 def bridge_folders(repository):

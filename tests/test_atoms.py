@@ -1,6 +1,7 @@
-"""Tests of the atoms: the process list, transcripts, git worktrees, tmux, the terminal's
-tab opener, the state file, the log, text from a session made printable and how the tool is named in a command. Each runs
-against scratch folders and stand-ins."""
+"""Tests of the atoms: the process list, transcripts, git worktrees, tmux, the login shell's
+environment, the terminal's tab opener, the state file, the log, text from a session made
+printable and how the tool is named in a command. Each runs against scratch folders and
+stand-ins."""
 
 import json
 import os
@@ -15,7 +16,7 @@ from unittest import mock
 
 import porchlight
 from porchlight import config
-from porchlight.atoms import invocation, logs, processes, state, terminal, text, tmux, transcripts, worktrees
+from porchlight.atoms import invocation, logs, processes, shell, state, terminal, text, tmux, transcripts, worktrees
 from tests import standins
 
 
@@ -359,6 +360,83 @@ class Tmux(unittest.TestCase):
         self.assertIn("set -g mouse on", text)
         self.assertIn("set -g allow-passthrough on", text)
         self.assertNotIn("destroy-unattached", text, "a hidden session must outlive having no tab")
+
+
+class LoginShell(unittest.TestCase):
+    """The environment of the user's login shell, asked of a stand-in for the shell."""
+
+    ENVIRON = {"HOME": "/home/x", "USER": "x", "LANG": "C", "CLAUDE_CODE_SESSION": "leaks", "PATH": "/somewhere"}
+    PATH = "/opt/homebrew/bin:/usr/bin"
+
+    def ask(self, answer):
+        self.runner = standins.Runner(lambda words: answer)
+        self.reasons = []
+        return shell.login_environment(self.ENVIRON, self.PATH, run=self.runner, log=self.reasons.append)
+
+    def printed(self, *entries, before=b""):
+        """What the shell prints: anything before the marker, then each variable ended by a NUL."""
+        return standins.result(stdout=before + shell.MARKER.encode() + b"\0" + b"".join(e + b"\0" for e in entries))
+
+    def test_asks_the_login_shell_starting_from_the_environment_a_hidden_sessions_shell_gets(self):
+        self.ask(self.printed(b"HOME=/home/x"))
+
+        self.assertEqual(self.runner.calls, [["/bin/zsh", "-lic", shell.PROGRAM]])
+        self.assertEqual(
+            self.runner.options,
+            [{"stdin": subprocess.DEVNULL, "capture_output": True, "timeout": 15,
+              "env": tmux.clean_environment(self.ENVIRON, self.PATH)}],
+        )  # fmt: skip
+        self.assertNotIn("CLAUDE_CODE_SESSION", self.runner.options[0]["env"], "nothing of the calling process leaks")
+
+    def test_the_program_prints_a_marker_then_every_variable_ended_by_a_nul(self):
+        self.assertEqual(
+            shell.PROGRAM, "printf '%%s\\0' %s; exec /usr/bin/env -0" % shell.MARKER, "nothing runs after env"
+        )
+
+    def test_reads_every_variable_printed_after_the_marker(self):
+        found = self.ask(
+            self.printed(
+                b"PATH=/home/x/.fnm/bin:/usr/bin", b"HOME=/home/x", b"TOKEN=a=b\nc", b"EMPTY=",
+                before=b"Welcome back!\n\x1b[1mtoday\x1b[0m\n",
+            )
+        )  # fmt: skip
+
+        self.assertEqual(
+            found, {"PATH": "/home/x/.fnm/bin:/usr/bin", "HOME": "/home/x", "TOKEN": "a=b\nc", "EMPTY": ""}
+        )
+        self.assertEqual(self.reasons, [])
+
+    def test_leaves_out_what_belongs_to_the_shell_that_answered(self):
+        found = self.ask(
+            self.printed(b"HOME=/home/x", b"PWD=/srv/shop", b"OLDPWD=/", b"SHLVL=2", b"_=/usr/bin/env")
+        )
+
+        self.assertEqual(found, {"HOME": "/home/x"})
+
+    def test_what_follows_the_last_nul_is_no_variable(self):
+        answer = self.printed(b"HOME=/home/x")
+        answer.stdout += b"Bye"
+
+        self.assertEqual(self.ask(answer), {"HOME": "/home/x"})
+
+    def test_no_environment_when_the_shell_cannot_tell_it(self):
+        cases = [
+            (self.printed(b"HOME=/home/x", before=b"oops\n"), None),
+            (standins.result(1, stdout=self.printed(b"HOME=/home/x").stdout), "it exited with status 1"),
+            (subprocess.TimeoutExpired(["/bin/zsh"], 15), "it took longer than 15 seconds"),
+            (
+                FileNotFoundError(2, "No such file or directory"),
+                "it could not start: [Errno 2] No such file or directory",
+            ),
+            (standins.result(stdout=b"HOME=/home/x\0"), "it printed no environment"),
+            (self.printed(), "it printed no environment"),
+        ]
+        self.assertEqual(self.ask(cases[0][0]), {"HOME": "/home/x"}, "something printed before the marker is no matter")
+        for answer, why in cases[1:]:
+            with self.subTest(why=why):
+                self.assertIsNone(self.ask(answer))
+                self.assertEqual(self.reasons, [why])
+                self.assertEqual(len(self.runner.calls), 1, "asked once")
 
 
 class Warp(unittest.TestCase):
