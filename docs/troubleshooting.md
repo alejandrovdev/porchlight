@@ -119,6 +119,10 @@ An agent that is not loaded comes back with `porchlight start`; one that has no 
   does not start again is logged (`could not resume ...`): the ready session is replaced by
   a new one, and a session in use counts as closed, for `reopen`. Offline sessions that
   earlier versions left behind are not known to porchlight any more: archive them in the app.
+- A session in use that 1.1.1 or earlier closed while the Mac shut down is not resumed:
+  bring it back with `porchlight reopen <name>`. From 1.1.2, a session that ends without
+  the app archiving it waits a minute before it counts as ended, so a shutdown no longer
+  closes it.
 - A session you open yourself in a terminal is in the app only with Remote Control on:
   `claude --remote-control`, or Claude Code's `remoteControlAtStartup` setting ("Enable
   Remote Control for all sessions" in `/config`). Closing it archives it in the app too.

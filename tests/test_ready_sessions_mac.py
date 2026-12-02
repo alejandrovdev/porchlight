@@ -1498,6 +1498,41 @@ class AfterTheMacRestarts(OnTheMac):
         self.assertIn("could not resume aaaaaaaa (Fix the header)", self.mac.log_text(self.project))
         self.assertEqual(ready_sessions.match(self.saved()["sessions"], "header"), [A], "reopen still finds it")
 
+    def test_a_pass_while_the_mac_shuts_down_leaves_the_sessions_to_the_pass_after_it(self):
+        """The service can outlive the sessions by a few seconds while the Mac shuts down. That
+        pass neither closes the session in use nor drops the free one: both come back."""
+        self.save({
+            A: self.before_the_shutdown("used", prompt="Fix the header", shown=True),
+            B: self.before_the_shutdown("free", B, shown=False),
+        })
+        after = self.mac.now
+        self.mac.outputs[self.BOOT] = "{ sec = %d, usec = 0 } Tue Dec  1 08:00:00 2026\n" % (self.booted - 7200)
+        self.mac.now = self.booted - 20  # the shutdown: the last boot is still the one before
+        self.mac.ps = ""
+
+        ready_sessions.reconcile(self.project, self.mac)
+
+        sessions = self.saved()["sessions"]
+        self.assertEqual({session: record["state"] for session, record in sessions.items()}, {A: "used", B: "free"})
+        self.assertEqual(self.mac.git_runner.having("worktree", "remove"), [], "no worktree is tidied")
+        self.assertEqual(self.mac.tmux_runner.having("new-session"), [], "no other free session is prepared")
+        self.assertNotIn("worktree", self.mac.log_text(self.project))
+
+        self.mac.outputs[self.BOOT] = "{ sec = %d, usec = 935584 } Tue Dec  1 10:57:04 2026\n" % self.booted
+        self.mac.now = after
+        self.claude_comes_back()
+
+        ready_sessions.reconcile(self.project, self.mac)
+
+        resumed = [re.search(r"--resume (\S+)", words[-1]).group(1) for words in self.mac.tmux_runner.having("new-session")]
+        self.assertEqual(sorted(resumed), [A, B], "the same two sessions, and no new one")
+        sessions = self.saved()["sessions"]
+        self.assertEqual({session: record["state"] for session, record in sessions.items()}, {A: "used", B: "free"})
+        self.assertNotIn("gone", sessions[A])
+        log = self.mac.log_text(self.project)
+        self.assertIn("resumed aaaaaaaa (Fix the header) after the Mac started again", log)
+        self.assertIn("resumed bbbbbbbb after the Mac started again", log)
+
     def test_the_boot_time_is_read_only_when_a_session_is_not_running(self):
         self.save({A: self.record("free", shown=False)})
         self.mac.ps = f"301 claude --session-id {A} --remote-control\n"
@@ -1522,6 +1557,10 @@ class InTheFolderItself(OnTheMac):
 
     def in_the_folder(self, state="used", session=A, **extra):
         return self.record(state, session, worktree=str(self.repository), branch="", **extra)
+
+    def ended(self):
+        """When a session first missed long enough ago to count as ended."""
+        return self.mac.now - ready_sessions.GRACE
 
     def test_a_free_session_is_prepared_in_the_folder_itself_with_no_worktree_and_no_branch(self):
         for answer in (self.NO_REPOSITORY, self.NO_COMMIT):
@@ -1569,7 +1608,7 @@ class InTheFolderItself(OnTheMac):
     def test_a_session_that_ended_leaves_nothing_to_tidy_and_the_folder_is_never_touched(self):
         (self.repository / "notes.txt").write_text("kept\n", encoding="utf8")
         project = self.having()  # no free session is prepared after the one discarded
-        self.save({A: self.in_the_folder("used", prompt="Fix the header"), B: self.in_the_folder("free", B, shown=False)})
+        self.save({A: self.in_the_folder("used", prompt="Fix the header", gone=self.ended()), B: self.in_the_folder("free", B, shown=False)})
 
         ready_sessions.reconcile(project, self.mac)
 
@@ -1588,7 +1627,7 @@ class InTheFolderItself(OnTheMac):
             rev_parse=standins.result(returncode=1),
         )
         (self.repository / "notes.txt").write_text("kept\n", encoding="utf8")
-        self.save({A: self.in_the_folder("used", prompt="Fix the header"), B: self.in_the_folder("archived", B)})
+        self.save({A: self.in_the_folder("used", prompt="Fix the header", gone=self.ended()), B: self.in_the_folder("archived", B)})
         self.claude_starts()
 
         ready_sessions.reconcile(self.project, self.mac)

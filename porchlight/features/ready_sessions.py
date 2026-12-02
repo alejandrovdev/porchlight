@@ -104,6 +104,10 @@ UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 ARCHIVED = "Remote Control disconnected — this session was ended or archived from another device or app"
 CLOSED = ("archived", "closed")
 FORGET_AFTER = 30 * 86400
+# The seconds a session that ended without the app archiving it waits before it counts as
+# ended: while the Mac shuts down the service outlives its sessions by a few seconds, and
+# a session it closed or dropped then would not be resumed once the Mac starts again.
+GRACE = 60.0
 SHOW_ATTEMPTS = 3
 ORIGIN = "origin"  # the remote whose default branch a worktree starts from
 NO_BASE = "no base branch is known"
@@ -212,6 +216,10 @@ def plan(sessions, live, summaries, create, now, tabs=True, ready=True, booted=0
     use that started before it, no longer runs and was not archived by the app ended with
     the shutdown: it is resumed, and keeps its record, instead of being discarded or
     closed. Closing its tab or archiving it while the Mac ran ends it for good, as before.
+
+    Such a session that is missed while the Mac runs, and that the app did not archive, waits
+    `GRACE` seconds, marked "gone" since it was first missed, before it is discarded or
+    closed: the Mac may be shutting down, and the pass after it starts again resumes it.
     """
     new = {}
     actions = []
@@ -225,7 +233,9 @@ def plan(sessions, live, summaries, create, now, tabs=True, ready=True, booted=0
         archived = summary["ended_at"] > record["started"]
         if state == "free" and record["prompt"]:
             state = "used"
+        resumable = not archived and (state == "used" or (state == "free" and ready))
         if session in live:
+            record.pop("gone", None)
             if state == "closed" or (state == "archived" and record["tidied"]):
                 # Someone opened it again by hand, in a terminal.
                 state = "used"
@@ -239,12 +249,16 @@ def plan(sessions, live, summaries, create, now, tabs=True, ready=True, booted=0
                     state = "archived"
             if state == "used" and tabs and not record.get("shown", True):
                 actions.append(("show", session))
-        elif record["started"] < booted and not archived and (state == "used" or (state == "free" and ready)):
+        elif resumable and record["started"] < booted:
+            record.pop("gone", None)
             actions.append(("resume", session))
+        elif resumable and now - record.setdefault("gone", now) < GRACE:
+            pass  # it may have ended with the Mac shutting down
         elif state == "free":
             actions.append(("discard", record))
             continue
         else:
+            record.pop("gone", None)
             if state == "used":
                 state = "archived" if archived else "closed"
             if not record["tidied"]:

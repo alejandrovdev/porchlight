@@ -204,17 +204,17 @@ class Plan(unittest.TestCase):
         self.assertEqual(actions, [], "tidied once")
 
     def test_a_used_session_whose_tab_was_closed_stays_closed_and_can_be_reopened(self):
-        sessions = {A: known("used", prompt="Fix the header"), B: known("free")}
+        sessions = {A: known("used", prompt="Fix the header", gone=STARTED + 10), B: known("free")}
 
-        new, actions = self.plan(sessions, {B: 302})
+        new, actions = self.plan(sessions, {B: 302}, now=STARTED + 10 + ready_sessions.GRACE)
 
         self.assertEqual(new[A]["state"], "closed")
         self.assertEqual(actions, [("tidy", A)], "it is not opened again by itself")
 
     def test_discards_a_free_session_whose_tab_was_closed_and_prepares_another(self):
-        free = known("free")
+        free = known("free", gone=STARTED + 10)
 
-        new, actions = self.plan({A: free}, {})
+        new, actions = self.plan({A: free}, {}, now=STARTED + 10 + ready_sessions.GRACE)
 
         self.assertEqual(new, {})
         self.assertEqual(actions, [("discard", free), ("create",)])
@@ -227,13 +227,74 @@ class Plan(unittest.TestCase):
         self.assertEqual(new, {A: free}, "it stays the free session")
         self.assertEqual(actions, [("resume", A)])
 
-    def test_a_free_session_that_ended_while_the_mac_ran_is_still_discarded(self):
-        free = known("free")
+    def test_a_free_session_that_ended_while_the_mac_ran_is_still_discarded_once_the_grace_passed(self):
+        free = known("free", gone=STARTED + 10)
 
-        new, actions = self.plan({A: free}, {}, booted=STARTED - 5)
+        new, actions = self.plan({A: free}, {}, now=STARTED + 10 + ready_sessions.GRACE, booted=STARTED - 5)
 
         self.assertEqual(new, {})
         self.assertEqual(actions, [("discard", free), ("create",)])
+
+    def test_a_free_session_that_ended_unarchived_waits_and_no_other_is_prepared(self):
+        # The service can outlive the sessions by a few seconds while the Mac shuts down.
+        free = known("free")
+
+        new, actions = self.plan({A: free}, {}, now=STARTED + 10)
+
+        self.assertEqual(new, {A: dict(free, gone=STARTED + 10)}, "it waits, marked gone since it was first missed")
+        self.assertEqual(actions, [])
+
+        new, actions = self.plan(new, {}, now=STARTED + 10 + ready_sessions.GRACE - 1)
+
+        self.assertEqual(new, {A: dict(free, gone=STARTED + 10)})
+        self.assertEqual(actions, [])
+
+    def test_a_session_in_use_that_ended_unarchived_waits_before_it_counts_as_closed(self):
+        used = known("used", prompt="Fix the header", shown=True)
+        free = known("free")
+
+        new, actions = self.plan({A: used, B: free}, {B: 302}, now=STARTED + 10)
+
+        self.assertEqual(new, {A: dict(used, gone=STARTED + 10), B: free}, "still in use, not tidied")
+        self.assertEqual(actions, [])
+
+        new, actions = self.plan(new, {B: 302}, now=STARTED + 10 + ready_sessions.GRACE - 1)
+
+        self.assertEqual(new[A], dict(used, gone=STARTED + 10))
+        self.assertEqual(actions, [])
+
+    def test_a_session_in_use_gone_past_the_grace_counts_as_closed(self):
+        now = STARTED + 10 + ready_sessions.GRACE
+        sessions = {A: known("used", prompt="Fix the header", gone=STARTED + 10), B: known("free")}
+
+        new, actions = self.plan(sessions, {B: 302}, now=now)
+
+        self.assertEqual(new[A], dict(known("used", prompt="Fix the header"), state="closed", changed=now, tidied=True))
+        self.assertEqual(actions, [("tidy", A)])
+
+    def test_a_session_the_app_archived_counts_as_ended_at_once(self):
+        sessions = {A: known("used", prompt="Fix the header"), B: known("free")}
+
+        new, actions = self.plan(sessions, {B: 302}, {A: summary(ended_at=STARTED + 2)}, now=STARTED + 10)
+
+        self.assertEqual((new[A]["state"], "gone" in new[A]), ("archived", False))
+        self.assertEqual(actions, [("tidy", A)])
+
+    def test_a_session_that_runs_again_is_no_longer_gone(self):
+        used = known("used", prompt="Fix the header", shown=True, gone=STARTED + 10)
+
+        new, actions = self.plan({A: used, B: known("free")}, {A: 301, B: 302}, now=STARTED + 20)
+
+        self.assertEqual(new[A], known("used", prompt="Fix the header", shown=True))
+        self.assertEqual(actions, [])
+
+    def test_a_session_missed_while_the_mac_shut_down_is_resumed_after_it(self):
+        used = known("used", prompt="Fix the header", shown=True, gone=STARTED + 10)
+
+        new, actions = self.plan({A: used, B: known("free")}, {B: 302}, now=STARTED + 100, booted=STARTED + 50)
+
+        self.assertEqual(new[A], known("used", prompt="Fix the header", shown=True))
+        self.assertEqual(actions, [("resume", A)])
 
     def test_a_free_session_the_app_archived_before_the_shutdown_is_discarded(self):
         free = known("free")

@@ -120,6 +120,12 @@ use gets its tab again, and no other ready session is prepared. porchlight tells
 from a closed tab by the time the Mac started. A session that does not start again is
 dropped (the ready one, which a new one replaces) or counts as closed (one in use).
 
+While the Mac shuts down, the service can outlive its sessions by a few seconds. So a
+session that ends without the app archiving it waits a minute before porchlight counts it
+as ended: the ready one before it is replaced, one in use before it counts as closed and
+its worktree is tidied. A session you close on the Mac ends in the app at once; porchlight
+catches up within that minute, and `reopen` finds it after it.
+
 If the repository has a `.worktreeinclude` file at its top level, a new session's worktree
 gets a copy of the files it lists before the session starts, as Claude Code does for the
 worktrees it creates. The file uses `.gitignore` patterns, and only files git ignores are
