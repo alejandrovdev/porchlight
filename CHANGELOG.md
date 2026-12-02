@@ -5,6 +5,18 @@ major version is 0, a minor release may change commands or the configuration fil
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-01
+
+### Fixed
+
+- A session in use could be closed, and the ready session dropped, while the Mac shut
+  down: the service outlives its sessions by a few seconds, saw them end and counted them
+  as ended, so they were not resumed once the Mac started again, and a new ready session
+  appeared in the app. A session that ends without the app archiving it now waits a minute
+  before it counts as ended. Archiving it in the app still ends it at once; closing its tab
+  on the Mac is counted about a minute later, and a tab closed less than a minute before
+  the Mac shuts down comes back after the restart.
+
 ## [1.1.1] - 2026-12-01
 
 ### Fixed
