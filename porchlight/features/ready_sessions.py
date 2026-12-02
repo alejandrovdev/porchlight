@@ -611,11 +611,29 @@ def open_tab(project, session, title, directory, command, check, mac):
         return 0
 
 
+def claude_plugins(mac):
+    """The plugins Claude Code has on, as `claude plugin list` says: (id, version) pairs;
+    none when it cannot tell."""
+    try:
+        listed = json.loads(mac.output([mac.claude, "plugin", "list", "--json"]) or "[]")
+    except ValueError:
+        return []
+    if not isinstance(listed, list):
+        return []
+    return [
+        (str(plugin.get("id", "")), str(plugin.get("version", "")))
+        for plugin in listed
+        if isinstance(plugin, dict) and plugin.get("enabled")
+    ]
+
+
 def show(project, session, record, mac):
-    """Open the tab of a hidden session that is now in use."""
+    """Open the tab of a hidden session that is now in use. The terminal is told the tab
+    shows Claude Code (Warp then shows its icon): the session never told it, hidden."""
     name = record["tmux"]
     title = tab_title(project, record, session)
-    command = mac.tmux.attach_command(name)
+    attach = mac.tmux.attach_command(name)
+    command = mac.terminal.announce_claude(attach, session, record["worktree"], lambda: claude_plugins(mac))
     if open_tab(project, session, title, record["worktree"], command, lambda: mac.tmux.attached(name), mac):
         # From here on the session lives as long as its tab, like one without tmux.
         mac.tmux.end_with_its_tab(name)

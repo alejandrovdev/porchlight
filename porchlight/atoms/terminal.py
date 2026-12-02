@@ -1,9 +1,9 @@
 """The terminal's tab opener: what porchlight asks of a terminal app, and the answers of
 Warp and of Terminal, the terminal macOS comes with.
 
-A terminal is asked three things only: whether its app is installed, whether it runs, and
-to open a tab that runs one command. Nothing here starts the app; whoever opens a tab asks
-`runs` first.
+A terminal is asked four things only: whether its app is installed, whether it runs, to
+open a tab that runs one command, and what a tab runs to show a Claude Code session that
+started elsewhere. Nothing here starts the app; whoever opens a tab asks `runs` first.
 """
 
 import json
@@ -36,6 +36,13 @@ class Terminal:
         subprocess.SubprocessError when the tab cannot be asked for.
         """
         raise NotImplementedError
+
+    def announce_claude(self, command, session, directory, plugins):
+        """What a tab runs to show a Claude Code session that started elsewhere (hidden, in
+        tmux): `command`, once the terminal knows the tab shows Claude Code, for a terminal
+        that wants to know. `plugins` gives Claude Code's plugins, (id, version) pairs, and
+        is asked only by a terminal that needs them."""
+        return command
 
 
 def without_controls(text):
@@ -84,6 +91,29 @@ class Warp(Terminal):
 
     def runs(self, ps_text):
         return any(self.PROCESS in line for line in ps_text.splitlines())
+
+    # Warp shows Claude Code's icon on a tab once the tab says a Claude Code session started
+    # there, as Warp's own plugin for Claude Code does from a Warp shell: an OSC 777 notice
+    # with a JSON body. A session that started hidden, in tmux, said so to no terminal.
+    NOTICE = "\\033]777;notify;warp://cli-agent;%s\\007"
+    PLUGIN = "warp"  # the name of Warp's plugin among Claude Code's
+
+    def announce_claude(self, command, session, directory, plugins):
+        notice = {
+            "v": 1,
+            "agent": "claude",
+            "event": "session_start",
+            "session_id": session,
+            "cwd": str(directory),
+            "project": Path(directory).name,
+        }
+        # Without its version Warp offers to update its plugin, even where it is installed.
+        version = next((version for name, version in plugins() if name.split("@")[0] == self.PLUGIN), "")
+        if version:
+            notice["plugin_version"] = version
+        # ASCII only, DEL escaped too: no control character can end the notice early.
+        body = json.dumps(notice).replace("\x7f", "\\u007f")
+        return "printf %s %s; %s" % (shlex.quote(self.NOTICE), shlex.quote(body), command)
 
     def open_tab(self, name, title, directory, command, started, attempts=1, patience=25.0):
         config = self.configs / (name + ".toml")

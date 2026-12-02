@@ -741,6 +741,45 @@ class Reconcile(OnTheMac):
         )
         self.assertTrue(self.saved()["sessions"][A]["shown"])
 
+    def test_the_tab_of_a_session_in_use_tells_the_terminal_it_shows_claude_code(self):
+        used, free = self.record("free", shown=False, tmux="shop-aaaaaaaa"), self.record("free", B, shown=False)
+        self.save({A: used, B: free})
+        self.transcript(A, used, {"type": "user", "message": {"content": "Fix the header"}})
+        self.mac.ps = f"301 claude --session-id {A} --remote-control\n302 claude --session-id {B} --remote-control\n"
+        self.git(symbolic_ref=standins.result(stdout="origin/trunk\n"), rev_parse=standins.result(returncode=1))
+        self.claude_starts(pid=503)
+        self.mac.tmux_runner.answers = self.attached_after(self.mac.tmux_runner.answers)
+        self.mac.outputs["/tools/claude plugin list --json"] = json.dumps(
+            [
+                {"id": "warp@claude-code-warp", "version": "2.4.0", "enabled": True},
+                {"id": "formatter@tools", "version": "1.0.0", "enabled": False},
+                "not a plugin",
+            ]
+        )
+        asked = []
+
+        def announce(command, session, directory, plugins):
+            asked.append(plugins())
+            return f"announce {session} {directory}; {command}"
+
+        self.terminal.announce_claude = announce
+
+        ready_sessions.reconcile(self.project, self.mac)
+
+        (tab,) = self.terminal.tabs
+        self.assertEqual(
+            tab.command,
+            f"announce {A} {used['worktree']}; exec /tools/tmux -L porchlight-test -u attach-session -t '=shop-aaaaaaaa'",
+        )
+        self.assertEqual(asked, [[("warp@claude-code-warp", "2.4.0")]], "the plugins Claude Code has on")
+
+    def test_claude_codes_plugins_are_none_when_it_cannot_tell(self):
+        for said in (None, "", "not json", '{"id": "warp@claude-code-warp"}', "[1, 2]"):
+            with self.subTest(said=said):
+                self.mac.outputs["/tools/claude plugin list --json"] = said
+
+                self.assertEqual(ready_sessions.claude_plugins(self.mac), [])
+
     def attached_after(self, before):
         def answer(words):
             if "list-clients" in words:

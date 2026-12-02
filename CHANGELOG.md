@@ -5,6 +5,15 @@ major version is 0, a minor release may change commands or the configuration fil
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-12-02
+
+### Fixed
+
+- In Warp, the tab of a session started from the phone showed a terminal's icon instead of
+  Claude Code's: the session started hidden, in tmux, so Warp's plugin for Claude Code never
+  told Warp about it. The tab now tells Warp itself, with the plugin's version when Claude
+  Code has the plugin, before it attaches.
+
 ## [1.1.2] - 2026-12-01
 
 ### Fixed
@@ -165,7 +174,9 @@ and close with the phone's sessions, closed sessions reopened by name, the Remot
 server's sessions followed and listed in `/resume`, keep-awake, and `setup`, `init`,
 `deinit`, `apply`, `status`, `doctor`, `reopen`, `view`, `start`, `stop` and `uninstall`.
 
-[Unreleased]: https://github.com/alejandrovdev/porchlight/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/alejandrovdev/porchlight/compare/v1.1.3...HEAD
+[1.1.3]: https://github.com/alejandrovdev/porchlight/compare/v1.1.2...v1.1.3
+[1.1.2]: https://github.com/alejandrovdev/porchlight/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/alejandrovdev/porchlight/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/alejandrovdev/porchlight/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/alejandrovdev/porchlight/compare/v0.1.5...v1.0.0
