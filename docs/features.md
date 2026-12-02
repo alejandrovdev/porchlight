@@ -34,7 +34,8 @@ the app (see [How porchlight works](how-it-works.md#the-life-of-a-session)).
 ## `tabs`
 
 Tabs open in the terminal you chose, and only while it is running: porchlight never starts
-it. In Warp each session gets a tab; in Terminal, a window. A tab's title is the session
+it. In Warp each session gets a tab, with Claude Code's icon as a tab where you run `claude`
+yourself; in Terminal, a window. A tab's title is the session
 prefix and the session's title or first prompt; a Terminal window shows instead the title
 the shell or the program sets (oh-my-zsh, Claude Code, tmux), as Terminal does for any
 window. Without `tabs`, a session in use keeps running hidden, and `porchlight status`

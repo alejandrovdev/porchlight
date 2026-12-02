@@ -487,6 +487,55 @@ class Warp(unittest.TestCase):
         )
         self.assertEqual(list(self.configs.iterdir()), [])
 
+    SESSION = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+
+    def announced(self, directory, shell, plugins=()):
+        """What a tab that shows a Claude Code session writes to Warp, run by a shell, and
+        the notice in it: (the sequence, the notice, what the command itself printed)."""
+        warp = terminal.Warp(self.configs)
+        command = warp.announce_claude("exec printf shown", self.SESSION, directory, lambda: plugins)
+        done = subprocess.run([*shell, command], capture_output=True, timeout=10, cwd=self.scratch.name)
+        self.assertEqual((done.returncode, done.stderr), (0, b""))
+        start, end = b"\x1b]777;notify;warp://cli-agent;", b"\x07"
+        self.assertTrue(done.stdout.startswith(start), done.stdout)
+        notice, shown = done.stdout[len(start) :].split(end, 1)
+        return notice, json.loads(notice.decode("ascii")), shown
+
+    def test_the_tab_of_a_claude_session_tells_warp_so_before_it_runs_its_command(self):
+        for shell in (["/bin/zsh", "-f", "-c"], ["/bin/sh", "-c"]):
+            with self.subTest(shell=shell[0]):
+                _, notice, shown = self.announced("/srv/shop/.claude/worktrees/porchlight-shop-aaaaaaaa", shell)
+
+                self.assertEqual(
+                    notice,
+                    {
+                        "v": 1,
+                        "agent": "claude",
+                        "event": "session_start",
+                        "session_id": self.SESSION,
+                        "cwd": "/srv/shop/.claude/worktrees/porchlight-shop-aaaaaaaa",
+                        "project": "porchlight-shop-aaaaaaaa",
+                    },
+                    "what Warp's own plugin for Claude Code sends when a session starts",
+                )
+                self.assertEqual(shown, b"shown", "then the tab's own command runs")
+
+    def test_the_notice_names_the_version_of_warps_plugin_when_claude_code_has_it(self):
+        plugins = [("formatter@tools", "1.0.0"), ("warp@claude-code-warp", "2.4.0")]
+
+        _, notice, _ = self.announced("/srv/shop/w", ["/bin/zsh", "-f", "-c"], plugins)
+
+        self.assertEqual(notice["plugin_version"], "2.4.0", "else Warp offers to update a plugin that is there")
+
+    def test_a_folder_with_any_characters_reaches_warp_as_it_is_and_runs_nothing(self):
+        folder = "/srv/it's a \"shop\" $(touch ran) `touch ran` \\ é\x7f\x9c\x1b]2;x\x07"
+
+        raw, notice, shown = self.announced(folder, ["/bin/zsh", "-f", "-c"])
+
+        self.assertEqual((notice["cwd"], notice["project"], shown), (folder, folder.rsplit("/", 1)[1], b"shown"))
+        self.assertTrue(all(32 <= byte < 127 for byte in raw), "no control character ends Warp's notice early")
+        self.assertFalse((Path(self.scratch.name) / "ran").exists(), "nothing in the folder's name runs")
+
     def written(self, title, directory="/srv/shop/w", command="exec x"):
         """The configuration Warp finds when it is asked to open a tab with this title."""
         found = []
@@ -572,6 +621,14 @@ class AppleTerminal(unittest.TestCase):
     def test_is_named_as_the_configuration_and_a_person_name_it(self):
         self.assertEqual((terminal.AppleTerminal.name, terminal.AppleTerminal.title), ("apple-terminal", "Terminal"))
         self.assertIsInstance(terminal.AppleTerminal(), terminal.Terminal)
+
+    def test_the_tab_of_a_claude_session_runs_its_command_as_it_is(self):
+        command = "exec /tools/tmux -L porchlight -u attach-session -t '=shop-aaaaaaaa'"
+
+        def plugins():
+            raise AssertionError("Claude Code's plugins are not asked for")
+
+        self.assertEqual(terminal.AppleTerminal().announce_claude(command, "aaaaaaaa", "/srv/shop/w", plugins), command)
 
     def test_tells_whether_the_app_runs(self):
         apple = terminal.AppleTerminal()

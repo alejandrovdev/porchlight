@@ -5,6 +5,13 @@ major version is 0, a minor release may change commands or the configuration fil
 
 ## [Unreleased]
 
+### Fixed
+
+- In Warp, the tab of a session started from the phone showed a terminal's icon instead of
+  Claude Code's: the session started hidden, in tmux, so Warp's plugin for Claude Code never
+  told Warp about it. The tab now tells Warp itself, with the plugin's version when Claude
+  Code has the plugin, before it attaches.
+
 ## [1.1.2] - 2026-12-01
 
 ### Fixed

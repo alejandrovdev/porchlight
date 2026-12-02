@@ -21,7 +21,10 @@ session, the files it writes and its login agents. To report a vulnerability, fo
   makes no network connection of its own. It reads the process list, git, its own files and
   the transcripts Claude Code writes in `~/.claude/projects` for the projects you linked.
   To say whether you are signed in, `doctor` asks `claude auth status` and keeps only its
-  yes or no: no account detail is printed or stored.
+  yes or no: no account detail is printed or stored. In Warp, before a session's tab opens,
+  `claude plugin list --json` gives the version of Warp's plugin for Claude Code, and the
+  tab tells Warp it shows Claude Code (the session's id and folder, and that version) before
+  it attaches, as that plugin does from a Warp shell.
 - **It runs as the person who is logged in and refuses root.** `setup`, `init`, `deinit`,
   `apply`, `start`, `stop`, `uninstall`, `run` and `server` answer `Run this as the person
   who is logged in, without sudo: root has other agents. Nothing was changed.`
