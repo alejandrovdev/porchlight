@@ -123,8 +123,10 @@ dropped (the ready one, which a new one replaces) or counts as closed (one in us
 While the Mac shuts down, the service can outlive its sessions by a few seconds. So a
 session that ends without the app archiving it waits a minute before porchlight counts it
 as ended: the ready one before it is replaced, one in use before it counts as closed and
-its worktree is tidied. A session you close on the Mac ends in the app at once; porchlight
-catches up within that minute, and `reopen` finds it after it.
+its worktree is tidied. A session the app archives still ends at once. A session you close
+on the Mac ends in the app at once, and porchlight counts it as closed a minute or so later;
+`reopen` finds it from then on. So a session whose tab you closed less than a minute before
+the Mac shut down comes back after the restart, like the others: close it again.
 
 If the repository has a `.worktreeinclude` file at its top level, a new session's worktree
 gets a copy of the files it lists before the session starts, as Claude Code does for the

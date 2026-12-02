@@ -678,6 +678,20 @@ class Reconcile(OnTheMac):
         self.assertEqual(sessions[A]["prompt"], "Fix the header \U0001F600")
         self.assertEqual(self.mac.log_text(project).count("prepared the free session"), 1)
 
+    def test_a_free_session_the_app_archived_is_stopped_and_replaced_in_the_same_pass(self):
+        self.mac.now = ARCHIVED_AT - 100  # the session started before it was archived
+        free = self.record("free", shown=False)
+        self.save({A: free})
+        self.transcript(A, free, ARCHIVED)
+        self.running_until_ended(f"301 claude --session-id {A} --remote-control\n")
+
+        ready_sessions.reconcile(self.project, self.mac)
+
+        self.assertEqual(self.mac.terminated, [301])
+        self.assertNotIn(A, self.saved()["sessions"], "dropped at once, not kept waiting")
+        (started,) = self.mac.tmux_runner.having("new-session")
+        self.assertNotIn(A, started[-1], "another one is prepared; the archived one is not resumed")
+
     def test_stops_only_a_session_of_its_own_state_that_the_app_archived(self):
         mine, free = self.record("used"), self.record("free", B, shown=False)
         self.save({A: mine, B: free})

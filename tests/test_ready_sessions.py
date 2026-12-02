@@ -280,6 +280,20 @@ class Plan(unittest.TestCase):
         self.assertEqual((new[A]["state"], "gone" in new[A]), ("archived", False))
         self.assertEqual(actions, [("tidy", A)])
 
+    def test_a_free_session_the_app_archived_while_it_ran_is_discarded_at_once_once_stopped(self):
+        # The pass that stops it reads the archive; the next ones no longer see it in the transcript.
+        new, actions = self.plan({A: known("free")}, {A: 301}, {A: summary(ended_at=STARTED + 2)}, now=STARTED + 10)
+
+        self.assertEqual(actions, [("stop", A)])
+        self.assertEqual(new[A]["state"], "free")
+
+        for booted in (0.0, STARTED + 11):  # whether or not the Mac restarted since
+            with self.subTest(booted=booted):
+                after, actions = self.plan(new, {}, now=STARTED + 12, booted=booted)
+
+                self.assertEqual(after, {})
+                self.assertEqual(actions, [("discard", new[A]), ("create",)], "not kept, nor resumed")
+
     def test_a_session_that_runs_again_is_no_longer_gone(self):
         used = known("used", prompt="Fix the header", shown=True, gone=STARTED + 10)
 

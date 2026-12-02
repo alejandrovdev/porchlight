@@ -233,7 +233,7 @@ def plan(sessions, live, summaries, create, now, tabs=True, ready=True, booted=0
         archived = summary["ended_at"] > record["started"]
         if state == "free" and record["prompt"]:
             state = "used"
-        resumable = not archived and (state == "used" or (state == "free" and ready))
+        resumable = not (archived or record.get("archived")) and (state == "used" or (state == "free" and ready))
         if session in live:
             record.pop("gone", None)
             if state == "closed" or (state == "archived" and record["tidied"]):
@@ -247,6 +247,8 @@ def plan(sessions, live, summaries, create, now, tabs=True, ready=True, booted=0
                 actions.append(("stop", session))
                 if state != "free":  # an archived free session is discarded once it ends
                     state = "archived"
+                else:  # by the next pass, which no longer reads the archive in its transcript
+                    record["archived"] = True
             if state == "used" and tabs and not record.get("shown", True):
                 actions.append(("show", session))
         elif resumable and record["started"] < booted:
