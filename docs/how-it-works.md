@@ -10,40 +10,7 @@ its own, which runs that project's Remote Control server
 (`porchlight server <project> --permission-mode <mode>`) in its repository. porchlight never talks to Claude's servers itself: every session is an
 ordinary `claude` process, connected through Remote Control.
 
-```mermaid
-flowchart LR
-    app["Claude mobile app"]
-    rc(["Claude Remote Control"])
-
-    subgraph mac["Your Mac"]
-        direction TB
-        launchd["launchd<br/>login agents"]
-        config[("config.toml")]
-        service["porchlight run<br/>the service"]
-        tab["Terminal tab"]
-
-        subgraph project["Each project: a folder, usually a git repository"]
-            direction TB
-            server["Remote Control server<br/>sessions the app creates"]
-            ready["Ready session<br/>hidden in tmux"]
-            inuse["Session in use"]
-            logs[("Session transcripts")]
-        end
-    end
-
-    app <--> rc
-    rc <-- "every session" --> project
-
-    launchd -- "starts at login,<br/>restarts if it ends" --> service
-    launchd -- "one agent per project<br/>with the server feature" --> server
-    config -- "read on every pass" --> service
-    service -- "prepares in its own worktree" --> ready
-    ready -- "your first message" --> inuse
-    inuse -- "writes" --> logs
-    service -- "reads" --> logs
-    service -- "opens on first use<br/>ends on archive" --> tab
-    tab -- "shows" --> inuse
-```
+![A session always ready: the Claude app on your phone reaches the sessions on your Mac through Remote Control. On the Mac, launchd starts porchlight run, which keeps one ready session waiting, follows the session in use and opens and closes its terminal tab; a project's Remote Control server runs the sessions the app creates](images/overview.png)
 
 The service works in passes. A pass goes over every project: it keeps one ready session
 waiting, opens the tab of a session that is now in use, ends a session the app archived,
@@ -79,28 +46,7 @@ sessions once it restarts.
 
 ## The life of a session
 
-```mermaid
-sequenceDiagram
-    actor You as You on the phone
-    participant Ready as Ready session
-    participant P as porchlight
-    participant Tab as Terminal tab
-
-    Note over Ready: hidden in tmux, connected to the app
-    You->>Ready: first message
-    Ready-->>P: the transcript shows a prompt
-    P->>Tab: open a tab on the session
-    P->>P: prepare the next ready session
-    You->>Ready: keep working from the phone or the Mac
-    You->>Ready: archive in the app
-    Ready-->>P: the transcript shows the archive
-    P->>Ready: stop
-    Note over Tab: closes with the session
-    P->>P: remove the worktree if nothing in it would be lost
-    You->>Ready: ask the next ready session to reopen it by name
-    Ready->>P: porchlight reopen, with the name
-    P->>Tab: resume it in a new tab, back online in the app
-```
+![The life of a session: the ready session is in use from your first message; archived in the app or its tab closed, it ends, and its worktree is removed when nothing in it would be lost; asked for by name, it is reopened and back in use](images/session-life.png)
 
 Each ready session works in its own git worktree, `.claude/worktrees/porchlight-<project>-<id>`
 in the repository, on a branch of the same name that starts from the project's base branch.
@@ -112,6 +58,8 @@ as build output, are removed with it. Otherwise it is left where it is for you t
 and the project's log says why.
 Closing a session's tab ends the session, and Claude Code archives it in the app; it then
 counts as closed, and `reopen` brings it back.
+
+![After a restart: a shutdown ends the sessions without a word to the app; when the Mac starts again, the first pass resumes each session the shutdown ended, the ready one and each one in use, as the same sessions, and leaves the ones archived or closed as they are](images/restart.png)
 
 A shutdown ends the sessions without a word to the app, which keeps them listed, offline.
 When the Mac starts again, the service's first pass resumes, hidden, the ready session and

@@ -133,6 +133,23 @@ each session runs in the folder itself, and the sessions share it: see
 
 [Features](docs/features.md) says what each one does in detail.
 
+## How it works
+
+![A session always ready: the Claude app on your phone reaches the sessions on your Mac through Remote Control. On the Mac, launchd starts porchlight run, which keeps one ready session waiting, follows the session in use and opens and closes its terminal tab; a project's Remote Control server runs the sessions the app creates](docs/images/overview.png)
+
+porchlight runs as a service under a login agent. It keeps one session waiting in each
+project, hidden in tmux and online in the Claude app, and follows every session through the
+transcript Claude Code writes. A project with the `server` feature also gets a Remote Control
+server of its own, where the sessions the app creates run.
+
+![The life of a session: the ready session is in use from your first message; archived in the app or its tab closed, it ends, and its worktree is removed when nothing in it would be lost; asked for by name, it is reopened and back in use](docs/images/session-life.png)
+
+![After a restart: a shutdown ends the sessions without a word to the app; when the Mac starts again, the first pass resumes each session the shutdown ended, the ready one and each one in use, as the same sessions, and leaves the ones archived or closed as they are](docs/images/restart.png)
+
+porchlight never talks to Claude's servers itself: every session is an ordinary `claude`
+process, reached through Remote Control. [How porchlight works](docs/how-it-works.md) has the
+details.
+
 ## Documentation
 
 | Page | What it covers |
