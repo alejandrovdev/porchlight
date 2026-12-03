@@ -783,20 +783,24 @@ def free(store):
 
 def let_go(project, mac):
     """End the free session a project holds, the way turning the feature off does, and
-    prepare or show no other: (how many it let go of, how many did not end)."""
+    prepare or show no other: (how many it let go of, how many did not end). A session the
+    user wrote in since the last pass is in use, and is not ended. In a folder that is gone
+    the sessions end all the same: their worktrees went with it, and `tidy_worktree` finds
+    none to tidy."""
     store = mac.store(project, STATE)
     before = free(store)
     kept = tuple(feature for feature in project.features if feature not in ("ready-session", "tabs"))
     reconcile(dataclasses.replace(project, features=kept), mac)
     left = free(store) & before
-    return len(before - left), len(left)
+    # A session let go of leaves the state once it ended; one found in use stays in it.
+    return len(before - set(load_state(store)["sessions"])), len(left)
 
 
 def left_behind(name, mac):
     """A project the configuration no longer has, as the tool's state still knows it: a
     project without features, in the folder its free sessions were made in, which `let_go`
-    takes. None when the state holds no free session of it, or when their worktrees do not
-    name one folder that is still there: nothing can be tidied in a folder that is gone.
+    takes, whether that folder is still there or not. None when the state holds no free
+    session of it, or when their worktrees do not name one folder.
 
     A free session that ran in the project's folder itself (no worktree, so no branch) names
     that folder: its worktree is it. Only a free session is read, and a free one never had
@@ -817,7 +821,7 @@ def left_behind(name, mac):
     if len(folders) != 1:
         return None
     (folder,) = folders
-    return config.Project(name, str(folder), "", ()) if folder.is_dir() else None
+    return config.Project(name, str(folder), "", ())
 
 
 def held(project, mac):
