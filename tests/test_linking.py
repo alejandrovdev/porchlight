@@ -1101,6 +1101,18 @@ class Deinit(Linking):
         self.assertEqual([call for call in self.mac.git_runner.calls if "worktree" in call], [], "no worktree is tidied")
         self.assertEqual(self.printed[-1], "Left as they are: its logs.")
 
+    def test_in_a_folder_that_is_gone_its_free_session_in_a_worktree_ends_all_the_same(self):
+        folder = self.root / "shop"
+        self.ready_session(self.shop, A, "free", 601)
+        self.ends_when_asked()
+        self.delete(folder)
+
+        self.assertEqual(self.run_cli("deinit", str(folder), "--yes"), 0)
+
+        self.assertEqual(self.mac.terminated, [601])
+        self.assertIn("Removed its state.", self.printed)
+        self.assertFalse(folder.exists(), "nothing makes the folder again")
+
     def test_in_a_folder_that_is_gone_its_sessions_in_use_keep_running_and_its_state_stays(self):
         folder = self.root / "shop"
         self.ready_session(self.shop, A, "used", 601)

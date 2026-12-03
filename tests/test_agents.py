@@ -15,7 +15,7 @@ from unittest import mock
 
 from porchlight import agents, config, names, session_settings
 from porchlight.agents import KEEP, LEAVE, LOAD, REMOVE, RESTART, SERVER, SERVICE
-from porchlight.atoms import launchd, state
+from porchlight.atoms import launchd, state, transcripts
 from porchlight.features import ready_sessions, view_tabs
 from tests import standins
 
@@ -969,6 +969,34 @@ class Uninstall(OnTheMac):
         missing = "its folder %s is missing, so nothing in it was tidied" % names.repository(gone)
         ended = "gone: ended the free session it held; " + missing
         self.assertEqual(self.printed[2:], [ended, "No session is running.", self.printed[-1]])
+
+    def test_leaves_a_free_session_written_in_of_a_removed_project_whose_folder_is_gone(self):
+        gone = standins.project("gone", str(self.root / "gone"))
+        self.session(gone, A, "free", 603)
+        record = self.sessions(gone)[A]
+        folder = self.mac.transcripts / transcripts.folder_name(record["worktree"])
+        folder.mkdir(parents=True)
+        entry = {"type": "user", "message": {"content": "Fix the footer"}}
+        (folder / (A + ".jsonl")).write_text(json.dumps(entry) + "\n", encoding="utf8")
+        self.ends_when_asked()
+        shutil.rmtree(self.root / "gone")
+
+        self.assertEqual(self.uninstall(servers=True), 0)
+
+        self.assertEqual(self.mac.terminated, [])
+        self.assertEqual(self.sessions(gone)[A]["state"], "used")
+        self.assertEqual(self.printed[2], "1 session in use keeps running.")
+
+    def test_ends_the_free_session_of_a_configured_project_whose_folder_is_gone(self):
+        self.session(self.shop, A, "free", 601)
+        self.ends_when_asked()
+        shutil.rmtree(names.repository(self.shop))
+
+        self.assertEqual(self.uninstall(servers=True), 0)
+
+        self.assertEqual(self.mac.terminated, [601])
+        missing = "its folder %s is missing, so nothing in it was tidied" % self.shop.directory
+        self.assertEqual(self.printed[2:], ["shop: ended the free session it held; " + missing, "No session is running.", self.printed[-1]])
 
     def test_leaves_the_session_in_use_of_a_project_the_configuration_no_longer_has(self):
         gone = standins.project("gone", str(self.root / "gone"))
