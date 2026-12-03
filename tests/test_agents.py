@@ -6,6 +6,7 @@ import dataclasses
 import itertools
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -14,7 +15,7 @@ from unittest import mock
 
 from porchlight import agents, config, names, session_settings
 from porchlight.agents import KEEP, LEAVE, LOAD, REMOVE, RESTART, SERVER, SERVICE
-from porchlight.atoms import launchd, state
+from porchlight.atoms import launchd, state, transcripts
 from porchlight.features import ready_sessions, view_tabs
 from tests import standins
 
@@ -955,6 +956,48 @@ class Uninstall(OnTheMac):
         self.assertIn("removed the worktree porchlight-gone-aaaaaaaa", self.mac.log_text(gone))
         self.assertEqual(self.printed[2:], ["gone: ended the free session it held", "No session is running.", self.printed[-1]])
 
+    def test_ends_the_free_session_of_a_project_the_configuration_no_longer_has_whose_folder_is_gone(self):
+        gone = standins.project("gone", str(self.root / "gone"))
+        self.session(gone, A, "free", 603)
+        self.ends_when_asked()
+        shutil.rmtree(self.root / "gone")
+
+        self.assertEqual(self.uninstall(servers=True), 0)
+
+        self.assertEqual(self.mac.terminated, [603])
+        self.assertEqual(self.sessions(gone), {}, "let go as a feature turned off lets go of it")
+        missing = "its folder %s is missing, so nothing in it was tidied" % names.repository(gone)
+        ended = "gone: ended the free session it held; " + missing
+        self.assertEqual(self.printed[2:], [ended, "No session is running.", self.printed[-1]])
+
+    def test_leaves_a_free_session_written_in_of_a_removed_project_whose_folder_is_gone(self):
+        gone = standins.project("gone", str(self.root / "gone"))
+        self.session(gone, A, "free", 603)
+        record = self.sessions(gone)[A]
+        folder = self.mac.transcripts / transcripts.folder_name(record["worktree"])
+        folder.mkdir(parents=True)
+        entry = {"type": "user", "message": {"content": "Fix the footer"}}
+        (folder / (A + ".jsonl")).write_text(json.dumps(entry) + "\n", encoding="utf8")
+        self.ends_when_asked()
+        shutil.rmtree(self.root / "gone")
+
+        self.assertEqual(self.uninstall(servers=True), 0)
+
+        self.assertEqual(self.mac.terminated, [])
+        self.assertEqual(self.sessions(gone)[A]["state"], "used")
+        self.assertEqual(self.printed[2], "1 session in use keeps running.")
+
+    def test_ends_the_free_session_of_a_configured_project_whose_folder_is_gone(self):
+        self.session(self.shop, A, "free", 601)
+        self.ends_when_asked()
+        shutil.rmtree(names.repository(self.shop))
+
+        self.assertEqual(self.uninstall(servers=True), 0)
+
+        self.assertEqual(self.mac.terminated, [601])
+        missing = "its folder %s is missing, so nothing in it was tidied" % self.shop.directory
+        self.assertEqual(self.printed[2:], ["shop: ended the free session it held; " + missing, "No session is running.", self.printed[-1]])
+
     def test_leaves_the_session_in_use_of_a_project_the_configuration_no_longer_has(self):
         gone = standins.project("gone", str(self.root / "gone"))
         self.session(gone, A, "free", 603)
@@ -978,15 +1021,18 @@ class Uninstall(OnTheMac):
     def test_counts_the_free_sessions_that_did_not_end_apart_from_those_in_use(self):
         gone = standins.project("gone", str(self.root / "gone"))
         self.session(gone, A, "free", 603)
-        self.session(self.blog, B, "used", 602)
-        (self.root / "gone").rename(self.root / "moved")  # nothing can be tidied in a folder that is gone
+        self.session(self.blog, B, "used", 602)  # asked to end, the free one keeps running
 
         self.assertEqual(self.uninstall(servers=True), 1)
 
-        self.assertEqual(self.mac.terminated, [])
+        self.assertEqual(set(self.mac.terminated), {603}, "asked to end, at each pass")
         self.assertEqual(
-            self.printed[2:4],
-            ["1 session in use keeps running.", "1 free session could not be ended and still runs."],
+            self.printed[2:5],
+            [
+                "gone: the free session it holds did not end",
+                "1 session in use keeps running.",
+                "1 free session could not be ended and still runs.",
+            ],
         )
 
     def test_works_without_a_configuration_from_the_labels_and_the_state_folders(self):

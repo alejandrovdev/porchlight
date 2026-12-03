@@ -501,21 +501,22 @@ def spoken(things):
 def let_go_of(project, mac, out):
     """End the free session a project holds, as a feature turned off ends it, and say so;
     whether it went well. `project` may be only the name of one the configuration no longer
-    has: its folder is then the one the tool's state knows."""
+    has: its folder is then the one the tool's state knows. When that folder is gone the
+    session ends all the same: only nothing is tidied in it, and that is said."""
     name = getattr(project, "name", project)
     try:
         if isinstance(project, str):
             project = ready_sessions.left_behind(project, mac)
             if project is None:
-                return True  # no free session, or none whose folder is still there
-        if not names.repository(project).is_dir():
-            return True  # nothing can be tidied in a folder that is gone
+                return True  # no free session, or none whose folder the state tells
+        gone = not names.repository(project).is_dir()
         ended, left = ready_sessions.let_go(project, mac)
     except Exception as error:  # one project never stops the others
         out("%s: its free session could not be ended: %r" % (name, error))
         return False
     if ended:
-        out("%s: ended %s it held" % (name, "the free session" if ended == 1 else "the %d free sessions" % ended))
+        line = "%s: ended %s it held" % (name, "the free session" if ended == 1 else "the %d free sessions" % ended)
+        out(line + ("; its folder %s is missing, so nothing in it was tidied" % project.directory if gone else ""))
     if left:
         out("%s: the free session it holds did not end" % name)
         return False

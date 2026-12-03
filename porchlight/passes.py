@@ -50,14 +50,16 @@ def run(configuration, mac, steps=STEPS):
 def let_go_of_removed(configuration, mac):
     """End the free session of each project the configuration no longer has, the way a
     feature turned off ends it: only a session in the tool's own state, and only while its
-    process runs. A project of the state that holds no free session is not even looked at."""
+    process runs. A project of the state that holds no free session is not even looked at,
+    and one whose folder is gone is left to `deinit` and `uninstall`, as a pass leaves a
+    configured project whose folder is missing."""
     configured = {project.name for project in configuration.projects}
     for name in mac.recorded_projects():
         if name in configured:
             continue
         try:
             project = ready_sessions.left_behind(name, mac)
-            if project is not None:
+            if project is not None and names.repository(project).is_dir():
                 ready_sessions.let_go(project, mac)
         except Exception as error:  # one project never stops the others
             mac.log(config.Project(name, "", "", ()), "letting go of its free session failed: %r" % (error,))

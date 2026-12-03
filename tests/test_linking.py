@@ -3,20 +3,23 @@ it asks of launchd. The person is a stand-in that presses keys, the Mac a stand-
 configuration a scratch file: no curses starts, nothing is loaded and no session runs."""
 
 import io
+import json
 import os
+import shutil
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from porchlight import agents, cli, config, linking, names
-from porchlight.atoms import tools, worktrees
+from porchlight.atoms import tools, transcripts, worktrees
 from porchlight.features import ready_sessions
 from porchlight.ui.widgets import BACKSPACE, CTRL_C, DOWN, ENTER, ESC, SPACE, UP, Choice, Confirm, TextField
 from tests import standins
 from tests.test_doctor import HELP, MODES
 
 A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 LIVE = "cse_01AAA"
 SERVICE = standins.LABEL
 SHOP = standins.LABEL + ".server.shop"
@@ -845,16 +848,19 @@ class Deinit(Linking):
         agents.apply(self.both, self.mac, lambda line: None)
         self.mac.launchctl.calls.clear()
 
-    def ready_session(self, project, session, state_of, pid):
-        """A ready session in a project's state, its worktree and its process."""
+    def ready_session(self, project, session, state_of, pid, in_the_folder=False):
+        """A ready session in a project's state, its worktree and its process; or, with
+        `in_the_folder`, one that runs in the project's folder itself, with no branch."""
         worktree = names.repository(project) / ".claude" / "worktrees" / names.worktree(project, session)
-        worktree.mkdir(parents=True)
+        if in_the_folder:
+            worktree = names.repository(project)
+        worktree.mkdir(parents=True, exist_ok=in_the_folder)
         record = {
             "state": state_of,
             "started": self.mac.now,
             "changed": self.mac.now,
             "worktree": str(worktree),
-            "branch": names.branch(project, session),
+            "branch": "" if in_the_folder else names.branch(project, session),
             "prompt": "" if state_of == "free" else "Fix the header",
             "title": "",
             "cse": "",
@@ -886,6 +892,19 @@ class Deinit(Linking):
             self.mac.ps = "".join(line for line in self.mac.ps.splitlines(True) if not line.startswith("%d " % pid))
 
         self.mac.terminate = terminate
+
+    def delete(self, folder):
+        """A project's folder deleted by hand: git no longer finds a repository there."""
+        shutil.rmtree(folder)
+        self.repositories.remove(folder)
+
+    def typed_in(self, project, session, prompt):
+        """What the user wrote in a session since the last pass, in its transcript."""
+        record = self.mac.store(project, ready_sessions.STATE).load({})["sessions"][session]
+        folder = self.mac.transcripts / transcripts.folder_name(record["worktree"])
+        folder.mkdir(parents=True, exist_ok=True)
+        entry = {"type": "user", "message": {"content": prompt}}
+        (folder / (session + ".jsonl")).write_text(json.dumps(entry) + "\n", encoding="utf8")
 
     def test_a_folder_no_project_has_is_refused_listing_the_linked_ones(self):
         notes = self.repository("notes")
@@ -1048,6 +1067,79 @@ class Deinit(Linking):
             self.mac.log_text(self.shop),
             "as the plan says: nothing in it would be lost",
         )
+        self.assertFalse(names.project_state(self.shop, self.mac.environ).exists())
+        self.assertIn("Removed its state.", self.printed)
+
+    def test_a_free_session_written_in_since_the_last_pass_keeps_running_and_is_not_said_to_end(self):
+        self.ready_session(self.shop, A, "free", 601)
+        self.typed_in(self.shop, A, "Fix the footer")
+        self.ends_when_asked()
+
+        self.assertEqual(self.run_cli("deinit", str(self.root / "shop")), 0)
+
+        self.assertEqual(self.mac.terminated, [])
+        self.assertFalse([line for line in self.printed if "ended the free session" in line], self.printed)
+        self.assertIn("Its state was kept: a session of it still runs.", self.printed)
+
+    def test_in_a_folder_that_is_gone_its_free_session_ends_all_the_same_and_its_state_goes(self):
+        """A folder deleted by hand after its free session started there: the session ends,
+        only nothing is tidied in the folder, and its state goes once nothing of it runs."""
+        folder = self.root / "shop"
+        self.ready_session(self.shop, A, "free", 601, in_the_folder=True)
+        self.ends_when_asked()
+        self.delete(folder)
+        self.mac.git_runner.calls.clear()
+
+        self.assertEqual(self.run_cli("deinit", str(folder), "--yes"), 0)
+
+        self.assertEqual(self.saved().projects, (self.blog,))
+        self.assertEqual(self.mac.terminated, [601])
+        self.assertIn("shop: ended the free session it held; its folder %s is missing, so nothing in it was tidied" % folder, self.printed)
+        self.assertIn("Removed its state.", self.printed)
+        self.assertFalse(names.project_state(self.shop, self.mac.environ).exists())
+        self.assertNotIn("worktree", self.mac.log_text(self.shop))
+        self.assertEqual([call for call in self.mac.git_runner.calls if "worktree" in call], [], "no worktree is tidied")
+        self.assertEqual(self.printed[-1], "Left as they are: its logs.")
+
+    def test_in_a_folder_that_is_gone_its_free_session_in_a_worktree_ends_all_the_same(self):
+        folder = self.root / "shop"
+        self.ready_session(self.shop, A, "free", 601)
+        self.ends_when_asked()
+        self.delete(folder)
+
+        self.assertEqual(self.run_cli("deinit", str(folder), "--yes"), 0)
+
+        self.assertEqual(self.mac.terminated, [601])
+        self.assertIn("Removed its state.", self.printed)
+        self.assertFalse(folder.exists(), "nothing makes the folder again")
+
+    def test_in_a_folder_that_is_gone_its_sessions_in_use_keep_running_and_its_state_stays(self):
+        folder = self.root / "shop"
+        self.ready_session(self.shop, A, "used", 601)
+        self.ready_session(self.shop, B, "free", 602)
+        self.typed_in(self.shop, B, "Fix the footer")  # in use, though the last pass saw it free
+        self.ends_when_asked()
+        self.delete(folder)
+
+        self.assertEqual(self.run_cli("deinit", str(folder), "--yes"), 0)
+
+        self.assertEqual(self.mac.terminated, [])
+        self.assertFalse([line for line in self.printed if "ended the free session" in line], self.printed)
+        self.assertIn("Its state was kept: a session of it still runs.", self.printed)
+        sessions = self.mac.store(self.shop, ready_sessions.STATE).load({})["sessions"]
+        self.assertEqual({session: record["state"] for session, record in sessions.items()}, {A: "used", B: "used"})
+
+    def test_in_a_folder_that_is_gone_a_free_session_that_does_not_end_is_said_and_exits_one(self):
+        folder = self.root / "shop"
+        self.ready_session(self.shop, A, "free", 601)  # asked to end, it keeps running
+        self.delete(folder)
+
+        self.assertEqual(self.run_cli("deinit", str(folder), "--yes"), 1)
+
+        self.assertEqual(set(self.mac.terminated), {601}, "asked to end, at each pass")
+        self.assertIn("shop: the free session it holds did not end", self.printed)
+        self.assertIn("Its state was kept: a session of it still runs.", self.printed)
+        self.assertIn(A, self.mac.store(self.shop, ready_sessions.STATE).load({})["sessions"])
 
     def test_its_help_says_which_worktrees_go_and_which_stay(self):
         self.assertEqual(self.run_cli("deinit", "--help"), 0)
