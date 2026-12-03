@@ -5,6 +5,25 @@ major version is 0, a minor release may change commands or the configuration fil
 
 ## [Unreleased]
 
+## [1.1.4] - 2026-12-03
+
+### Fixed
+
+- `deinit` did not end a project's free ready session when the project's folder no longer
+  existed: it said nothing about it, the session kept running, and the project's state was
+  kept. It now ends every free session of the project whether its folder is there or not,
+  says that nothing in the folder was tidied, and removes the state once nothing of the
+  project runs; a session someone wrote in keeps running. `uninstall` does the same for a
+  project whose folder is gone. A free session that does not end is said, and the command
+  exits 1.
+- A free session someone wrote in since the service's last pass was said to have ended
+  when `deinit` or `uninstall` left it running. It no longer is.
+
+### Changed
+
+- The README and How porchlight works explain what runs on your Mac, the life of a session
+  and what comes back after a restart with three diagrams.
+
 ## [1.1.3] - 2026-12-02
 
 ### Fixed
@@ -174,7 +193,8 @@ and close with the phone's sessions, closed sessions reopened by name, the Remot
 server's sessions followed and listed in `/resume`, keep-awake, and `setup`, `init`,
 `deinit`, `apply`, `status`, `doctor`, `reopen`, `view`, `start`, `stop` and `uninstall`.
 
-[Unreleased]: https://github.com/alejandrovdev/porchlight/compare/v1.1.3...HEAD
+[Unreleased]: https://github.com/alejandrovdev/porchlight/compare/v1.1.4...HEAD
+[1.1.4]: https://github.com/alejandrovdev/porchlight/compare/v1.1.3...v1.1.4
 [1.1.3]: https://github.com/alejandrovdev/porchlight/compare/v1.1.2...v1.1.3
 [1.1.2]: https://github.com/alejandrovdev/porchlight/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/alejandrovdev/porchlight/compare/v1.1.0...v1.1.1
