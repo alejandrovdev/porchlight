@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -756,3 +757,39 @@ class BridgeWorktrees(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FolderAge(unittest.TestCase):
+    """A worktree's age comes from its birth time where the system keeps one (macOS), else from
+    its last change (Linux)."""
+
+    def setUp(self):
+        self.scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(self.scratch.cleanup)
+        root = Path(self.scratch.name)
+        self.folder = root / "worktree"
+        self.folder.mkdir()
+        self.mac = mock.Mock(transcripts=root / "transcripts")
+        self.mac.clock.return_value = 1_000_000.0
+
+    def stat_of_folder(self, **times):
+        original, folder = Path.stat, self.folder
+
+        def stat(path, *args, **kwargs):
+            return types.SimpleNamespace(**times) if path == folder else original(path, *args, **kwargs)
+
+        return mock.patch.object(Path, "stat", stat)
+
+    def test_without_a_birth_time_the_last_change_stands_for_it(self):
+        now = self.mac.clock()
+        with self.stat_of_folder(st_ctime=now - server.QUIET):
+            self.assertTrue(server.quiet(self.folder, self.mac))
+        with self.stat_of_folder(st_ctime=now - server.QUIET + 1):
+            self.assertFalse(server.quiet(self.folder, self.mac))
+
+    def test_a_birth_time_wins_over_the_last_change(self):
+        now = self.mac.clock()
+        with self.stat_of_folder(st_birthtime=now - server.QUIET, st_ctime=now):
+            self.assertTrue(server.quiet(self.folder, self.mac))
+        with self.stat_of_folder(st_birthtime=now, st_ctime=now - server.QUIET):
+            self.assertFalse(server.quiet(self.folder, self.mac))

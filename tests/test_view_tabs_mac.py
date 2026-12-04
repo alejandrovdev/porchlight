@@ -4,8 +4,10 @@ against stand-ins and scratch folders."""
 import json
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from porchlight import names
 from porchlight.atoms import invocation, transcripts
@@ -289,3 +291,28 @@ class View(OnTheMac):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FolderAge(OnTheMac):
+    """A server worktree's age comes from its birth time where the system keeps one (macOS),
+    else from its last change (Linux)."""
+
+    def stat_of_worktree(self, **times):
+        original, worktree = Path.stat, self.worktree
+
+        def stat(path, *args, **kwargs):
+            return types.SimpleNamespace(**times) if path == worktree else original(path, *args, **kwargs)
+
+        return mock.patch.object(Path, "stat", stat)
+
+    def test_without_a_birth_time_the_last_change_stands_for_it(self):
+        with self.stat_of_worktree(st_ctime=self.mac.now - 10):
+            self.assertTrue(view_tabs.starting(self.project, {}, self.mac))
+        with self.stat_of_worktree(st_ctime=self.mac.now - 100):
+            self.assertFalse(view_tabs.starting(self.project, {}, self.mac))
+
+    def test_a_birth_time_wins_over_the_last_change(self):
+        with self.stat_of_worktree(st_birthtime=self.mac.now - 100, st_ctime=self.mac.now - 10):
+            self.assertFalse(view_tabs.starting(self.project, {}, self.mac))
+        with self.stat_of_worktree(st_birthtime=self.mac.now - 10, st_ctime=self.mac.now - 100):
+            self.assertTrue(view_tabs.starting(self.project, {}, self.mac))
