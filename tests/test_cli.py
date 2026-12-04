@@ -474,6 +474,7 @@ CHECK = "Check with: porchlight status, porchlight doctor"
 
 
 class Run(CommandLine):
+    @standins.needs_kqueue
     def test_once_makes_one_pass_over_the_configuration_and_exits(self):
         (shop,) = self.configure(shop=("server",))
         (self.root / "shop").rmdir()  # what a pass says in the project's log
@@ -484,6 +485,7 @@ class Run(CommandLine):
         self.assertEqual(self.printed, [])
         self.assertEqual(self.mac.spawned, [], "one pass keeps no Mac awake")
 
+    @standins.needs_kqueue
     def test_once_refuses_a_configuration_that_does_not_parse_in_dated_lines(self):
         self.file.write_text('terminal = "kitty"\n')
 

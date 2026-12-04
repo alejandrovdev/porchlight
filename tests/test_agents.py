@@ -230,6 +230,7 @@ class Wanted(OnTheMac):
         self.assertEqual(service["ProgramArguments"], ["/some/python3", "-m", "porchlight", "run"])
         self.assertEqual(service["EnvironmentVariables"]["PYTHONPATH"], "/its/folder")
 
+    @unittest.skipUnless(os.path.exists("/usr/bin/plutil"), "plutil comes with macOS")
     def test_launchd_reads_the_definitions_written(self):
         configuration = self.configuration(shop=("server",))
         for agent in agents.wanted(configuration, self.mac):

@@ -22,12 +22,19 @@ import stat
 
 # No reading: the file may still be removed or unmounted. And no waiting to open it.
 OPEN_TO_WATCH = getattr(os, "O_EVTONLY", 0x8000) | os.O_NONBLOCK
-CHANGES = select.KQ_NOTE_WRITE | select.KQ_NOTE_EXTEND | select.KQ_NOTE_DELETE | select.KQ_NOTE_RENAME
+
+
+def changes():
+    """The kqueue events that count as a change. Looked up when a watcher is made, not when
+    this module is imported, so the module loads where there is no kqueue (the tests that
+    do not watch anything run there)."""
+    return select.KQ_NOTE_WRITE | select.KQ_NOTE_EXTEND | select.KQ_NOTE_DELETE | select.KQ_NOTE_RENAME
 
 
 class Watcher:
     def __init__(self, wake=None):
         self.queue = select.kqueue()
+        self.changes = changes()
         self.open = {}  # path: (its descriptor, the file it was when opened)
         self.wake = wake
         if wake is not None:
@@ -56,7 +63,7 @@ class Watcher:
                 continue
             opened = os.fstat(descriptor)
             flags = select.KQ_EV_ADD | select.KQ_EV_CLEAR
-            self.queue.control([select.kevent(descriptor, select.KQ_FILTER_VNODE, flags, CHANGES)], 0, 0)
+            self.queue.control([select.kevent(descriptor, select.KQ_FILTER_VNODE, flags, self.changes)], 0, 0)
             wanted[path] = (descriptor, (opened.st_dev, opened.st_ino))
         for path, known in self.open.items():
             if wanted.get(path) is not known:

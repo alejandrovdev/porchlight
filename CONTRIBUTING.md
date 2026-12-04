@@ -100,7 +100,8 @@ deinit <folder>` and `porchlight uninstall --servers --purge` under the same var
   for the person using porchlight.
 - One pull request per unit of behavior, with its tests and docs. Over about 400 changed
   lines, split it into pull requests that build on each other.
-- Continuous integration runs the tests on macOS with Python 3.11 and 3.15; both must pass.
+- Continuous integration runs the tests on Linux with Python 3.11 and 3.15 (both must pass;
+  the tests that need macOS skip themselves) and, without blocking, on macOS with Python 3.15.
   On 3.15 it also measures which lines the tests run, with the standard library's `trace`,
   lists the least covered modules, and fails under 90 percent.
 

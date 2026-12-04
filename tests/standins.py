@@ -5,12 +5,17 @@ of the Mac goes to one of these, which records it and answers what the test told
 """
 
 import plistlib
+import select
+import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
 from porchlight import config, names
 from porchlight.atoms import launchd, terminal, tmux, tools, worktrees
 from porchlight.mac import Mac
+
+# The service waits on kqueue, which only macOS and the BSDs have.
+needs_kqueue = unittest.skipUnless(hasattr(select, "kqueue"), "watching files uses kqueue, which this system lacks")
 
 TMUX_SERVER = "porchlight-test"
 LABEL = "test.porchlight.unit"  # how the label of every agent of a test starts

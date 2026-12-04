@@ -1267,6 +1267,7 @@ class WithoutGit(Linking):
         self.mac.tmux_runner.answers = answer
         self.mac.terminate = terminate
 
+    @standins.needs_kqueue
     def test_init_doctor_a_pass_and_deinit_work_in_the_folder_itself(self):
         self.assertFalse(worktrees.has_git_entry(self.notes), "no .git in the folder or above it")
         with self.assertRaises(tools.ToolNotFound):
