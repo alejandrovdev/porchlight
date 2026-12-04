@@ -131,7 +131,9 @@ def starting(project, live, mac):
     for folder in worktrees.folder(names.repository(project)).glob(pattern):
         session = folder.name[len(worktrees.SERVER_PREFIX) :]
         try:
-            age = mac.clock() - folder.stat().st_birthtime
+            made = folder.stat()
+            # Without a birth time (Linux), the last change of the folder stands for it.
+            age = mac.clock() - getattr(made, "st_birthtime", made.st_ctime)
         except (OSError, AttributeError):
             continue
         if session not in live and age < 60:

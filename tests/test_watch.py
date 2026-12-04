@@ -9,10 +9,12 @@ import unittest
 from pathlib import Path
 
 from porchlight.atoms import watch
+from tests import standins
 
 SOON = 2.0  # far longer than a change takes to be told; a test that passes never waits it
 
 
+@standins.needs_kqueue
 class Watching(unittest.TestCase):
     def setUp(self):
         self.scratch = tempfile.TemporaryDirectory()
@@ -111,6 +113,7 @@ class Watching(unittest.TestCase):
         self.assertFalse(self.watcher.wait(0.05))
 
 
+@standins.needs_kqueue
 class Waking(unittest.TestCase):
     def test_a_byte_on_the_wake_descriptor_ends_the_wait_and_is_no_change(self):
         reading, writing = os.pipe()

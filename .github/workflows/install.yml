@@ -2,7 +2,8 @@ name: install
 
 # Installs porchlight from its Homebrew tap on a clean Mac, as a new user would, and checks
 # that the tap serves the latest release. Run it after each release (once the tap is
-# updated) with `gh workflow run install.yml`; it also runs every Monday.
+# updated) with `gh workflow run install.yml`; it also runs every Monday. It is skipped when
+# the repository variable RUNNERS is "off" (the GitHub Actions allowance is nearly used up).
 
 on:
   workflow_dispatch:
@@ -14,6 +15,7 @@ permissions:
 
 jobs:
   homebrew:
+    if: vars.RUNNERS != 'off'
     name: brew install on a clean Mac
     runs-on: macos-latest
     env:

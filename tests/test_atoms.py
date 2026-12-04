@@ -503,6 +503,8 @@ class Warp(unittest.TestCase):
 
     def test_the_tab_of_a_claude_session_tells_warp_so_before_it_runs_its_command(self):
         for shell in (["/bin/zsh", "-f", "-c"], ["/bin/sh", "-c"]):
+            if not os.path.exists(shell[0]):
+                continue  # zsh is not on every system; the sh run still checks the notice
             with self.subTest(shell=shell[0]):
                 _, notice, shown = self.announced("/srv/shop/.claude/worktrees/porchlight-shop-aaaaaaaa", shell)
 
@@ -520,6 +522,7 @@ class Warp(unittest.TestCase):
                 )
                 self.assertEqual(shown, b"shown", "then the tab's own command runs")
 
+    @unittest.skipUnless(os.path.exists("/bin/zsh"), "needs zsh, which comes with macOS")
     def test_the_notice_names_the_version_of_warps_plugin_when_claude_code_has_it(self):
         plugins = [("formatter@tools", "1.0.0"), ("warp@claude-code-warp", "2.4.0")]
 
@@ -527,6 +530,7 @@ class Warp(unittest.TestCase):
 
         self.assertEqual(notice["plugin_version"], "2.4.0", "else Warp offers to update a plugin that is there")
 
+    @unittest.skipUnless(os.path.exists("/bin/zsh"), "needs zsh, which comes with macOS")
     def test_a_folder_with_any_characters_reaches_warp_as_it_is_and_runs_nothing(self):
         folder = "/srv/it's a \"shop\" $(touch ran) `touch ran` \\ é\x7f\x9c\x1b]2;x\x07"
 
@@ -959,7 +963,7 @@ class Invocation(unittest.TestCase):
 
             done = subprocess.run(
                 words + ["--version"], cwd=folder, capture_output=True, text=True, timeout=60,
-                env={"PATH": "/usr/bin:/bin", **environment},
+                env={"PATH": "/usr/bin:/bin", "HOME": scratch, **environment},
             )  # fmt: skip
 
             self.assertEqual((done.returncode, done.stdout.strip()), (0, "porchlight " + porchlight.__version__), done.stderr)

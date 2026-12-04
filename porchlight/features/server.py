@@ -136,7 +136,10 @@ def quiet(path, mac):
     """Whether a worktree was made, and its session's transcript last written, QUIET seconds
     ago or more: a session that is starting has its worktree before its process shows."""
     try:
-        times = [path.stat().st_birthtime]
+        made = path.stat()
+        # Where the system does not keep a birth time (Linux), the last change of the folder
+        # stands for it: it is never earlier, so a wait is never shorter.
+        times = [getattr(made, "st_birthtime", made.st_ctime)]
         for transcript in transcripts.folder(mac.transcripts, path).glob("*.jsonl"):
             times.append(transcript.stat().st_mtime)
     except (OSError, AttributeError):

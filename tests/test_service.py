@@ -455,6 +455,7 @@ class OnlyOne(unittest.TestCase):
 
         self.assertEqual(self.served, [])
 
+    @standins.needs_kqueue
     def test_holds_the_lock_while_it_serves_and_lets_it_go_after(self):
         def serve(path, mac_for, say, **options):
             self.assertIsNone(state.exclusive(self.lock))
@@ -466,12 +467,14 @@ class OnlyOne(unittest.TestCase):
         self.assertIsNotNone(free)
         free.close()
 
+    @standins.needs_kqueue
     def test_passes_on_what_it_was_asked(self):
         self.assertEqual(self.start(once=True), 0)
 
         self.assertIs(self.served[0]["once"], True)
         self.assertIsInstance(self.served[0]["watcher"], watch.Watcher)
 
+    @standins.needs_kqueue
     def test_sigterm_and_sigint_ask_it_to_stop_and_end_the_wait_without_ending_the_process(self):
         for asked in (signal.SIGTERM, signal.SIGINT):
             seen = []
@@ -487,6 +490,7 @@ class OnlyOne(unittest.TestCase):
 
             self.assertEqual(seen, [False, False, True], asked)
 
+    @standins.needs_kqueue
     def test_puts_back_what_the_signals_did_before(self):
         before = [signal.getsignal(asked) for asked in (signal.SIGTERM, signal.SIGINT)]
 
